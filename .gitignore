@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+target/
+src-tauri/target/
+
+# SQLite & local test vaults
+*.db
+*.db-wal
+*.db-shm
+vaults/
+test-vault*/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.log
+*.tsbuildinfo

@@ -1,0 +1,92 @@
+# NEI v4 — Implementation Status
+
+> **Current Phase:** Stage 1 — Core Data Engine (next)
+> **Rule:** Never mark an item done until implemented and verified.
+
+## Stage Checklist (`AGENTS.md` §7)
+
+### Stage 0 — Audit and Bootstrap
+- [x] Inventory existing repository files/data and establish branch/preservation strategy (`nei-v4` if needed) — repository was fresh with only `AGENTS.md`; initialized `main` branch and remote `origin`.
+- [x] Bootstrap Tauri 2 + React + TypeScript strict + Vite workspace with lockfile, lint, typecheck, and test setup
+- [x] Verify Rust toolchain, Windows MSVC build tools, and WebView2 prerequisites (`rustc 1.99.1`, `cargo 1.99.1`, `WebView2 158.0.4370.61`, `node v26.10.0`, `pnpm 12.14.0`)
+- [x] Implement minimal desktop shell with navigation sidebar, top bar, collapsible/resizable inspector, and dark/light theme tokens
+- [x] Verify Stage 0 Gate: desktop app launches, dev build/typecheck/tests pass, commands documented in `README.md`, no Electron, no mandatory network dependency
+
+### Stage 1 — Core Data Engine
+- [ ] SQLite migrations (`rusqlite` bundled + FTS5 + WAL + `foreign_keys = ON` + `busy_timeout = 5000`), vault directory & settings persistence
+- [ ] Entity & Relation CRUD, filtering, soft archive, revisions, transactions, change sets
+- [ ] Task state engine, transactional DAG cycle checks (`contains`, `depends_on`), computed `Ready`/`Blocked` availability, deterministic next action
+- [ ] JSON snapshot export & consistent SQLite online backup API
+- [ ] Unit/integration tests for validation, persistence, cycle rejection, revision conflicts, and rollback
+
+### Stage 2 — Full Graph Workspace
+- [ ] Connect `@xyflow/react` to real `graph.query` data
+- [ ] Global graph, Focus graph, manual boards, persistent `canvas_positions` & `viewport_json`
+- [ ] Node/edge creation, drag, zoom, multiselect, filters, breadcrumb/Back navigation
+- [ ] Inspector editing (title, description, valid type transitions, status, deadlines, relations, priority)
+- [ ] Explicit ELK.js auto-layout with undo and pinned position preservation
+- [ ] Multi-board tests for shared entity state with independent coordinates
+
+### Stage 3 — Execution / Today
+- [ ] Today command center, Projects list, filterable Tasks list, Inbox view
+- [ ] Surface `Ready`, `Blocked` (with reasons), `Waiting`, overdue, scheduled, and `Done`
+- [ ] Focus selection, project next-action picker, jump-to-graph context
+- [ ] Quick capture (`Ctrl+N`), command palette (`Ctrl+K`), saved dynamic views
+- [ ] Recalculation tests on task completion, reopening, and archiving
+
+### Stage 4 — Knowledge & History
+- [ ] CodeMirror 6 Markdown editor & sanitized preview, local attachments, backlinks
+- [ ] FTS5 search across title/description/document with safe query parsing and pagination
+- [ ] Timeline view distinguishing historical logs from scheduled events
+- [ ] Idempotent Obsidian vault import (preview, frontmatter, wikilinks, relative attachments, unresolved link report)
+- [ ] History view and safe undo/redo without overwriting newer edits
+
+### Stage 5 — Agent Interaction
+- [ ] Local CLI (`crates/nei-cli`) over shared `crates/nei-core`
+- [ ] MCP stdio server adapter and agent setup documentation
+- [ ] Proposal schema, preview/diff, apply/reject, actor identity, revision checks, idempotent `operation_id`
+- [ ] UI polling sync on external commits and scope safety boundaries
+- [ ] Daily audit ingest agent prompt template & concurrency/stale-revision tests
+
+### Stage 6 — Full Personal Knowledge Base Extensions
+- [ ] Skills workspace (`unknown` / `familiar` / `understood` / `applied` / `independent`) with evidence links and assessment dates
+- [ ] Habit recurrence and occurrence logs (no infinite missed backlog)
+- [ ] Metrics with units, timestamps, sources, values, and history charts
+- [ ] Decisions & constraints with sources, freshness dates, and review reminders
+- [ ] People/resources, custom properties, retrospective proposal import (no personal data in git/fixtures)
+
+### Stage 7 — Hardening & Release
+- [ ] Verifiable backup/restore archive (manifest, schema version, SHA-256 checksums, staged restore)
+- [ ] Crash/interruption recovery, migration backup/rollback, malformed import handling
+- [ ] Synthetic benchmark at 10,000 entities / 30,000 relations (100–300 node interactive subgraph latency target)
+- [ ] Offline verification, keyboard accessibility, window resize checks, Tauri permissions & secret-leak audit
+- [ ] Windows installer build & smoke test on target Windows environment
+- [ ] Finalize `README.md` (install, build, vault layout, backups, CLI/MCP, portability, known limitations)
+
+---
+
+## Verification Commands & Results
+
+### Stage 0 Verification
+- `pnpm typecheck` (`tsc --noEmit`): passed (0 errors).
+- `pnpm lint` (`eslint .`): passed (0 errors).
+- `pnpm test` (`vitest run`): passed (`src/App.test.tsx`, 4/4 tests passed).
+- `pnpm build` (`tsc -b && vite build`): passed (`dist/` built in 1.37s).
+- `cargo test --workspace`: passed (`nei-core`: 1 passed, `nei-cli`: 1 passed, `nei-desktop`: 0 tests, compiled cleanly).
+- `cargo build --manifest-path src-tauri/Cargo.toml`: passed (produced `target/debug/nei-desktop.exe`).
+- Desktop launch smoke test (`.\target\debug\nei-desktop.exe`): launched and remained running (`DESKTOP_SMOKE_ALIVE=True`).
+
+## Architectural Decisions & Deviations
+
+- **SQLite Driver (`rusqlite` vs `sqlx`):** Selected `rusqlite` with bundled SQLite (including FTS5 and the online backup API) over `sqlx` to avoid compile-time database server/macro setup issues and keep embedded WAL transaction handling synchronous and straightforward.
+- **External Sync Mechanism:** Planned revision / `change_sets` polling (plus immediate refresh on focus) in addition to in-app updates so external CLI/MCP commits are reflected reliably without relying solely on in-process Tauri events.
+- **Git Branch:** Repository was empty (only `AGENTS.md` present), so initialized `main` directly instead of creating a separate `nei-v4` migration branch.
+- **Vitest `localStorage` polyfill:** Added an in-memory `Storage` polyfill in `src/test/setup.ts` because Node v26 exposes an experimental `localStorage` stub that throws/is undefined without `--localstorage-file`.
+
+## Known Blockers / Limitations
+
+- No Stage 0 blockers. Stage 1 data persistence and vault operations are not yet wired into the desktop shell UI (planned in Stage 1).
+
+## Next Stage
+
+Proceed to **Stage 1 — Core Data Engine**: implement SQLite schema migrations, `Vault` management, Entity/Relation CRUD with optimistic concurrency and change logging, DAG cycle rejection, task availability engine, backup/export, and Tauri IPC wiring.

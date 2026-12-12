@@ -1,0 +1,125 @@
+import { useEffect, useRef } from "react";
+import { TopBar } from "./components/TopBar";
+import { Sidebar } from "./components/Sidebar";
+import { MainWorkspace } from "./components/MainWorkspace";
+import { Inspector } from "./components/Inspector";
+import { CommandPalette } from "./components/CommandPalette";
+import { useUiStore } from "./state/uiStore";
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+export function App() {
+  const theme = useUiStore((s) => s.theme);
+  const leftOpen = useUiStore((s) => s.leftOpen);
+  const rightOpen = useUiStore((s) => s.rightOpen);
+  const leftWidth = useUiStore((s) => s.leftWidth);
+  const rightWidth = useUiStore((s) => s.rightWidth);
+  const setLeftWidth = useUiStore((s) => s.setLeftWidth);
+  const setRightWidth = useUiStore((s) => s.setRightWidth);
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+
+  const draggingSideRef = useRef<"left" | "right" | null>(null);
+  const startXRef = useRef(0);
+  const startWidthRef = useRef(0);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCommandPaletteOpen(false);
+        return;
+      }
+
+      if (isEditableTarget(e.target)) {
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setCommandPaletteOpen]);
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      if (!draggingSideRef.current) return;
+      const delta = e.clientX - startXRef.current;
+      if (draggingSideRef.current === "left") {
+        setLeftWidth(startWidthRef.current + delta);
+      } else {
+        setRightWidth(startWidthRef.current - delta);
+      }
+    };
+
+    const onPointerUp = () => {
+      draggingSideRef.current = null;
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [setLeftWidth, setRightWidth]);
+
+  return (
+    <div className="app-shell">
+      <TopBar />
+
+      <div className="shell-body">
+        <Sidebar />
+
+        {leftOpen && (
+          <button
+            type="button"
+            className="resize-handle"
+            aria-label="Resize navigation sidebar"
+            onPointerDown={(e) => {
+              draggingSideRef.current = "left";
+              startXRef.current = e.clientX;
+              startWidthRef.current = leftWidth;
+            }}
+          />
+        )}
+
+        <MainWorkspace />
+
+        {rightOpen && (
+          <button
+            type="button"
+            className="resize-handle"
+            aria-label="Resize inspector panel"
+            onPointerDown={(e) => {
+              draggingSideRef.current = "right";
+              startXRef.current = e.clientX;
+              startWidthRef.current = rightWidth;
+            }}
+          />
+        )}
+
+        <Inspector />
+      </div>
+
+      <CommandPalette />
+    </div>
+  );
+}
+
+export default App;

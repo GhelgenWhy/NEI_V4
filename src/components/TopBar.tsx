@@ -1,0 +1,89 @@
+import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Search,
+  Sun,
+  Moon,
+} from "lucide-react";
+import { NAV_ITEMS, useUiStore } from "../state/uiStore";
+
+export function TopBar() {
+  const activeSection = useUiStore((s) => s.activeSection);
+  const theme = useUiStore((s) => s.theme);
+  const leftOpen = useUiStore((s) => s.leftOpen);
+  const rightOpen = useUiStore((s) => s.rightOpen);
+  const toggleTheme = useUiStore((s) => s.toggleTheme);
+  const toggleLeft = useUiStore((s) => s.toggleLeft);
+  const toggleRight = useUiStore((s) => s.toggleRight);
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+
+  const currentNav = NAV_ITEMS.find((item) => item.id === activeSection);
+
+  return (
+    <header className="topbar" aria-label="Application bar">
+      <div className="topbar-left">
+        <button
+          type="button"
+          className="icon-button"
+          onClick={toggleLeft}
+          aria-label={leftOpen ? "Collapse navigation sidebar" : "Expand navigation sidebar"}
+          aria-pressed={leftOpen}
+          title={leftOpen ? "Collapse sidebar" : "Expand sidebar"}
+        >
+          {leftOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+        </button>
+
+        <span className="brand-mark">NEI</span>
+
+        <nav className="breadcrumb" aria-label="Breadcrumb">
+          <span>Workspace</span>
+          <span aria-hidden="true">/</span>
+          <span className="breadcrumb-current">{currentNav?.label ?? activeSection}</span>
+        </nav>
+      </div>
+
+      <div className="topbar-center">
+        <button
+          type="button"
+          className="search-trigger"
+          onClick={() => setCommandPaletteOpen(true)}
+          aria-label="Open command palette and search"
+          title="Command Palette (Ctrl+K)"
+        >
+          <Search size={14} aria-hidden="true" />
+          <span>Search or jump...</span>
+          <kbd className="search-shortcut">Ctrl+K</kbd>
+        </button>
+      </div>
+
+      <div className="topbar-right">
+        <span className="workspace-meta" title="View and filter controls arrive with Graph and Execution stages">
+          View · Filter
+        </span>
+
+        <button
+          type="button"
+          className="icon-button"
+          onClick={toggleTheme}
+          aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          title={theme === "dark" ? "Light theme" : "Dark theme"}
+        >
+          {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
+
+        <button
+          type="button"
+          className="icon-button"
+          onClick={toggleRight}
+          aria-label={rightOpen ? "Collapse inspector panel" : "Expand inspector panel"}
+          aria-pressed={rightOpen}
+          title={rightOpen ? "Collapse inspector" : "Expand inspector"}
+        >
+          {rightOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+        </button>
+      </div>
+    </header>
+  );
+}

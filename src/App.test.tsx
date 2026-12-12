@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "./App";
+import { NAV_ITEMS, useUiStore } from "./state/uiStore";
+
+describe("NEI v4 Desktop Shell", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    useUiStore.setState({
+      activeSection: "today",
+      theme: "dark",
+      leftOpen: true,
+      leftWidth: 220,
+      rightOpen: true,
+      rightWidth: 320,
+      commandPaletteOpen: false,
+    });
+  });
+
+  it("renders all 8 navigation sections and switches active workspace and breadcrumb", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    for (const item of NAV_ITEMS) {
+      expect(screen.getByRole("button", { name: new RegExp(item.label, "i") })).toBeInTheDocument();
+    }
+
+    expect(screen.getByRole("heading", { level: 1, name: "Today" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Projects/i }));
+
+    expect(screen.getByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(breadcrumb).toHaveTextContent("Projects");
+  });
+
+  it("toggles dark and light themes via TopBar control", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+
+    await user.click(screen.getByRole("button", { name: /Switch to light theme/i }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+
+    await user.click(screen.getByRole("button", { name: /Switch to dark theme/i }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+  });
+
+  it("collapses and expands sidebar and inspector panels", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.getByRole("complementary", { name: "Primary navigation" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Entity inspector" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Collapse navigation sidebar/i }));
+    expect(screen.queryByRole("complementary", { name: "Primary navigation" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Collapse inspector panel/i }));
+    expect(screen.queryByRole("complementary", { name: "Entity inspector" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Expand navigation sidebar/i }));
+    expect(screen.getByRole("complementary", { name: "Primary navigation" })).toBeInTheDocument();
+  });
+
+  it("opens command palette with Ctrl+K and closes it with Esc", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
+
+    await user.keyboard("{Control>}k{/Control}");
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
+  });
+});

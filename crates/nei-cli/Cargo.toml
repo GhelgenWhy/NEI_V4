@@ -1,0 +1,9 @@
+[package]
+name = "nei-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nei-core = { path = "../nei-core" }
+serde_json = "1"
