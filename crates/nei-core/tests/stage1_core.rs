@@ -1,0 +1,583 @@
+use chrono::{Duration, Utc};
+use nei_core::service::{backup, entity, relation, task_engine};
+use nei_core::{
+    Actor, CreateEntityInput, CreateRelationInput, EntityFilter, EntityType, ErrorCode,
+    RelationType, TaskAvailabilityState, TaskDetailsInput, TaskStatus, UpdateEntityInput, Vault,
+};
+use serde_json::json;
+use tempfile::TempDir;
+
+fn create_task(vault: &Vault, title: &str, status: Option<&str>, priority: Option<i64>) -> String {
+    entity::create_entity(
+        vault,
+        CreateEntityInput {
+            entity_type: EntityType::Task,
+            title: title.to_string(),
+            description: None,
+            status: status.map(|s| s.to_string()),
+            priority,
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &Actor::user(),
+    )
+    .expect("create task")
+    .entity
+    .id
+}
+
+#[test]
+fn migrations_and_fts5_are_operational() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+
+    assert_eq!(vault.schema_version().unwrap(), 1);
+
+    let created = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Knowledge,
+            title: "Rust SQLite WAL".to_string(),
+            description: Some("Local-first embedded persistence".to_string()),
+            status: None,
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: Some("FTS5 indexes title, description, and markdown body.".to_string()),
+        },
+        &Actor::user(),
+    )
+    .unwrap();
+
+    let conn = vault.connect().unwrap();
+    let matched_id: String = conn
+        .query_row(
+            "SELECT entity_id FROM fts_entities WHERE fts_entities MATCH 'persistence'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(matched_id, created.entity.id);
+}
+
+#[test]
+fn stage1_gate_project_dependent_tasks_persist_and_unlock() {
+    let dir = TempDir::new().unwrap();
+    let vault_path = dir.path().to_path_buf();
+    let actor = Actor::user();
+
+    let (project_id, task_a_id, task_b_id) = {
+        let vault = Vault::open_or_create(&vault_path).unwrap();
+        let project = entity::create_entity(
+            &vault,
+            CreateEntityInput {
+                entity_type: EntityType::Project,
+                title: "Stage 1 Gate Project".to_string(),
+                description: Some("Verify persistence and dependencies".to_string()),
+                status: None,
+                priority: Some(1),
+                properties_json: None,
+                task_details: None,
+                markdown: None,
+            },
+            &actor,
+        )
+        .unwrap();
+
+        let task_a = entity::create_entity(
+            &vault,
+            CreateEntityInput {
+                entity_type: EntityType::Task,
+                title: "Task A: First step".to_string(),
+                description: None,
+                status: Some("todo".to_string()),
+                priority: Some(2),
+                properties_json: None,
+                task_details: None,
+                markdown: None,
+            },
+            &actor,
+        )
+        .unwrap();
+
+        let task_b = entity::create_entity(
+            &vault,
+            CreateEntityInput {
+                entity_type: EntityType::Task,
+                title: "Task B: Dependent step".to_string(),
+                description: None,
+                status: Some("todo".to_string()),
+                priority: Some(1),
+                properties_json: None,
+                task_details: None,
+                markdown: None,
+            },
+            &actor,
+        )
+        .unwrap();
+
+        relation::create_relation(
+            &vault,
+            CreateRelationInput {
+                source_id: project.entity.id.clone(),
+                target_id: task_a.entity.id.clone(),
+                rel_type: RelationType::Contains,
+                properties_json: None,
+            },
+            &actor,
+        )
+        .unwrap();
+
+        relation::create_relation(
+            &vault,
+            CreateRelationInput {
+                source_id: project.entity.id.clone(),
+                target_id: task_b.entity.id.clone(),
+                rel_type: RelationType::Contains,
+                properties_json: None,
+            },
+            &actor,
+        )
+        .unwrap();
+
+        // Task B depends_on Task A
+        relation::create_relation(
+            &vault,
+            CreateRelationInput {
+                source_id: task_b.entity.id.clone(),
+                target_id: task_a.entity.id.clone(),
+                rel_type: RelationType::DependsOn,
+                properties_json: None,
+            },
+            &actor,
+        )
+        .unwrap();
+
+        (project.entity.id, task_a.entity.id, task_b.entity.id)
+    };
+
+    // Reopen vault from disk (simulates app restart)
+    let reopened = Vault::open_existing(&vault_path).unwrap();
+    let now = Utc::now();
+
+    let tasks = task_engine::list_available_tasks(&reopened, EntityFilter::default(), now).unwrap();
+    assert_eq!(tasks.len(), 2);
+
+    let a_item = tasks.iter().find(|t| t.entity.id == task_a_id).unwrap();
+    let b_item = tasks.iter().find(|t| t.entity.id == task_b_id).unwrap();
+    assert_eq!(a_item.availability.state, TaskAvailabilityState::Ready);
+    assert_eq!(b_item.availability.state, TaskAvailabilityState::Blocked);
+    assert!(!b_item.availability.reasons.is_empty());
+
+    // Complete Task A -> Task B becomes Ready
+    let res = task_engine::transition_task(
+        &reopened,
+        &task_a_id,
+        TaskStatus::Done,
+        a_item.entity.revision,
+        &actor,
+        now,
+    )
+    .unwrap();
+    assert_eq!(res.availability.state, TaskAvailabilityState::Done);
+
+    let tasks_after =
+        task_engine::list_available_tasks(&reopened, EntityFilter::default(), now).unwrap();
+    let b_after = tasks_after
+        .iter()
+        .find(|t| t.entity.id == task_b_id)
+        .unwrap();
+    assert_eq!(b_after.availability.state, TaskAvailabilityState::Ready);
+
+    let next_action =
+        task_engine::compute_project_next_action(&reopened, &project_id, now).unwrap();
+    assert_eq!(
+        next_action.task.as_ref().unwrap().entity.id,
+        task_b_id
+    );
+    assert_eq!(next_action.task_counts.done, 1);
+    assert_eq!(next_action.task_counts.ready, 1);
+}
+
+#[test]
+fn cycle_detection_rejects_cycles_without_partial_mutation() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+
+    let a = create_task(&vault, "A", None, None);
+    let b = create_task(&vault, "B", None, None);
+    let c = create_task(&vault, "C", None, None);
+
+    // Self-loop rejected
+    let self_err = relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: a.clone(),
+            target_id: a.clone(),
+            rel_type: RelationType::DependsOn,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap_err();
+    assert_eq!(self_err.code(), ErrorCode::Cycle);
+
+    // A -> B -> C
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: a.clone(),
+            target_id: b.clone(),
+            rel_type: RelationType::DependsOn,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: b.clone(),
+            target_id: c.clone(),
+            rel_type: RelationType::DependsOn,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let rev_before = vault.db_revision().unwrap();
+
+    // C -> A creates 3-node cycle -> must fail with Cycle and leave db_revision unchanged
+    let cycle_err = relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: c.clone(),
+            target_id: a.clone(),
+            rel_type: RelationType::DependsOn,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap_err();
+    assert_eq!(cycle_err.code(), ErrorCode::Cycle);
+    assert_eq!(vault.db_revision().unwrap(), rev_before);
+
+    // Contains cycle check across areas/projects
+    let p1 = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Area,
+            title: "Area 1".to_string(),
+            description: None,
+            status: None,
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap()
+    .entity
+    .id;
+    let p2 = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Project,
+            title: "Project 2".to_string(),
+            description: None,
+            status: None,
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap()
+    .entity
+    .id;
+
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: p1.clone(),
+            target_id: p2.clone(),
+            rel_type: RelationType::Contains,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let contains_cycle = relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: p2.clone(),
+            target_id: p1.clone(),
+            rel_type: RelationType::Contains,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap_err();
+    assert_eq!(contains_cycle.code(), ErrorCode::Cycle);
+
+    // depends_on on non-task rejected with Validation
+    let non_task_err = relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: p2,
+            target_id: a,
+            rel_type: RelationType::DependsOn,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap_err();
+    assert_eq!(non_task_err.code(), ErrorCode::Validation);
+}
+
+#[test]
+fn cancelled_prereq_keeps_blocked_and_reopen_warns_without_cascade() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+    let now = Utc::now();
+
+    let prereq = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Task,
+            title: "Prerequisite".to_string(),
+            description: None,
+            status: Some("cancelled".to_string()),
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let dep = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Task,
+            title: "Dependent".to_string(),
+            description: None,
+            status: Some("todo".to_string()),
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: dep.entity.id.clone(),
+            target_id: prereq.entity.id.clone(),
+            rel_type: RelationType::DependsOn,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    // Cancelled prereq does NOT make dependent Ready
+    let avail = task_engine::list_available_tasks(&vault, EntityFilter::default(), now).unwrap();
+    let dep_item = avail.iter().find(|t| t.entity.id == dep.entity.id).unwrap();
+    assert_eq!(dep_item.availability.state, TaskAvailabilityState::Blocked);
+
+    // Mark both Done, then reopen prerequisite -> warning returned, dependent stays Done
+    let prereq_done = task_engine::transition_task(
+        &vault,
+        &prereq.entity.id,
+        TaskStatus::Done,
+        prereq.entity.revision,
+        &actor,
+        now,
+    )
+    .unwrap();
+    task_engine::transition_task(
+        &vault,
+        &dep.entity.id,
+        TaskStatus::Done,
+        dep.entity.revision,
+        &actor,
+        now,
+    )
+    .unwrap();
+
+    let reopened = task_engine::transition_task(
+        &vault,
+        &prereq.entity.id,
+        TaskStatus::Todo,
+        prereq_done.entity.entity.revision,
+        &actor,
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(reopened.warnings.len(), 1);
+    assert_eq!(reopened.warnings[0].entity_id, dep.entity.id);
+
+    let dep_still_done = entity::get_entity(&vault, &dep.entity.id).unwrap();
+    assert_eq!(dep_still_done.entity.status, "done");
+}
+
+#[test]
+fn waiting_and_optimistic_concurrency_and_archive_work() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+    let now = Utc::now();
+
+    let waiting_task = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Task,
+            title: "Wait for reply".to_string(),
+            description: None,
+            status: Some("waiting".to_string()),
+            priority: None,
+            properties_json: None,
+            task_details: Some(TaskDetailsInput {
+                waiting_reason: Some("Email sent".to_string()),
+                waiting_until: Some((now - Duration::hours(1)).to_rfc3339()),
+                ..Default::default()
+            }),
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let avail = task_engine::list_available_tasks(&vault, EntityFilter::default(), now).unwrap();
+    assert_eq!(avail[0].availability.state, TaskAvailabilityState::Waiting);
+    assert!(avail[0].availability.waiting_overdue);
+
+    // Stale revision fails with Conflict
+    let conflict = entity::update_entity(
+        &vault,
+        &waiting_task.entity.id,
+        UpdateEntityInput {
+            title: Some("Updated".to_string()),
+            ..Default::default()
+        },
+        999,
+        &actor,
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code(), ErrorCode::Conflict);
+
+    // Archive hides from default list but keeps accessible by get_entity
+    let archived = entity::archive_entity(
+        &vault,
+        &waiting_task.entity.id,
+        waiting_task.entity.revision,
+        &actor,
+    )
+    .unwrap();
+    assert!(archived.entity.archived_at.is_some());
+
+    let default_list = entity::list_entities(&vault, EntityFilter::default()).unwrap();
+    assert!(default_list.is_empty());
+
+    let with_archived = entity::list_entities(
+        &vault,
+        EntityFilter {
+            include_archived: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(with_archived.len(), 1);
+}
+
+#[test]
+fn deterministic_next_action_and_backup_snapshot_work() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+    let now = Utc::now();
+
+    let project = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Project,
+            title: "Next Action Ordering".to_string(),
+            description: None,
+            status: None,
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let t_low = create_task(&vault, "Low priority", Some("todo"), Some(3));
+    let t_high = create_task(&vault, "High priority", Some("todo"), Some(1));
+
+    for tid in [&t_low, &t_high] {
+        relation::create_relation(
+            &vault,
+            CreateRelationInput {
+                source_id: project.entity.id.clone(),
+                target_id: tid.clone(),
+                rel_type: RelationType::Contains,
+                properties_json: None,
+            },
+            &actor,
+        )
+        .unwrap();
+    }
+
+    let next = task_engine::compute_project_next_action(&vault, &project.entity.id, now).unwrap();
+    assert_eq!(next.task.unwrap().entity.id, t_high);
+    assert!(next.reason.contains("P1"));
+
+    // Pin t_low explicitly
+    entity::update_entity(
+        &vault,
+        &project.entity.id,
+        UpdateEntityInput {
+            properties_json: Some(json!({ "next_action_id": t_low })),
+            ..Default::default()
+        },
+        project.entity.revision,
+        &actor,
+    )
+    .unwrap();
+
+    let pinned_next =
+        task_engine::compute_project_next_action(&vault, &project.entity.id, now).unwrap();
+    assert_eq!(pinned_next.task.unwrap().entity.id, t_low);
+
+    // JSON snapshot export
+    let snapshot = backup::export_json_snapshot(&vault).unwrap();
+    assert_eq!(snapshot.schema_version, 1);
+    assert_eq!(snapshot.entities.len(), 3);
+    assert_eq!(snapshot.relations.len(), 2);
+
+    // Online SQLite backup produces readable independent DB
+    let backup_dir = TempDir::new().unwrap();
+    let backup_db = backup_dir.path().join("backup.db");
+    backup::backup_sqlite(&vault, &backup_db).unwrap();
+
+    let backup_conn = rusqlite::Connection::open(&backup_db).unwrap();
+    let count: i64 = backup_conn
+        .query_row("SELECT COUNT(*) FROM entities", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 3);
+}

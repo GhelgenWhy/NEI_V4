@@ -1,3 +1,12 @@
+mod commands;
+
+use std::sync::Mutex;
+
+use nei_core::Vault;
+use tauri::Manager;
+
+use commands::AppState;
+
 #[tauri::command]
 fn app_info() -> serde_json::Value {
     serde_json::json!({
@@ -11,7 +20,44 @@ fn app_info() -> serde_json::Value {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![app_info])
+        .setup(|app| {
+            let config_dir = app
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("nei-v4"));
+            let config_path = config_dir.join("settings.json");
+            let cfg = AppState::load_config(&config_path);
+
+            let initial_vault = cfg
+                .last_vault_path
+                .as_deref()
+                .and_then(|p| Vault::open_existing(p).ok());
+
+            app.manage(AppState {
+                vault: Mutex::new(initial_vault),
+                config_path,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            commands::vault_status,
+            commands::vault_open_or_create,
+            commands::entity_create,
+            commands::entity_get,
+            commands::entity_update,
+            commands::entity_archive,
+            commands::entity_list,
+            commands::relation_create,
+            commands::relation_delete,
+            commands::relation_list,
+            commands::task_transition,
+            commands::task_available,
+            commands::project_next_action,
+            commands::export_json_snapshot,
+            commands::backup_sqlite,
+            commands::db_revision,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running NEI desktop application");
 }

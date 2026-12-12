@@ -1,0 +1,500 @@
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::{DomainError, DomainResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityType {
+    Area,
+    Goal,
+    Project,
+    Task,
+    Skill,
+    Knowledge,
+    Note,
+    Resource,
+    Event,
+    Log,
+    Decision,
+    Person,
+    Habit,
+    Metric,
+    Constraint,
+}
+
+impl EntityType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Area => "area",
+            Self::Goal => "goal",
+            Self::Project => "project",
+            Self::Task => "task",
+            Self::Skill => "skill",
+            Self::Knowledge => "knowledge",
+            Self::Note => "note",
+            Self::Resource => "resource",
+            Self::Event => "event",
+            Self::Log => "log",
+            Self::Decision => "decision",
+            Self::Person => "person",
+            Self::Habit => "habit",
+            Self::Metric => "metric",
+            Self::Constraint => "constraint",
+        }
+    }
+
+    pub fn parse(s: &str) -> DomainResult<Self> {
+        match s {
+            "area" => Ok(Self::Area),
+            "goal" => Ok(Self::Goal),
+            "project" => Ok(Self::Project),
+            "task" => Ok(Self::Task),
+            "skill" => Ok(Self::Skill),
+            "knowledge" => Ok(Self::Knowledge),
+            "note" => Ok(Self::Note),
+            "resource" => Ok(Self::Resource),
+            "event" => Ok(Self::Event),
+            "log" => Ok(Self::Log),
+            "decision" => Ok(Self::Decision),
+            "person" => Ok(Self::Person),
+            "habit" => Ok(Self::Habit),
+            "metric" => Ok(Self::Metric),
+            "constraint" => Ok(Self::Constraint),
+            _ => Err(DomainError::Validation(format!("unknown entity type: {s}"))),
+        }
+    }
+
+    pub fn default_status(&self) -> &'static str {
+        match self {
+            Self::Task => "todo",
+            Self::Project => "active",
+            Self::Note => "inbox",
+            _ => "active",
+        }
+    }
+
+    pub fn validate_status(&self, status: &str) -> DomainResult<()> {
+        match self {
+            Self::Task => {
+                TaskStatus::parse(status)?;
+                Ok(())
+            }
+            Self::Project => {
+                ProjectStatus::parse(status)?;
+                Ok(())
+            }
+            _ => {
+                const ALLOWED: &[&str] = &[
+                    "inbox",
+                    "active",
+                    "on_hold",
+                    "waiting",
+                    "done",
+                    "completed",
+                    "cancelled",
+                    "archived",
+                    "resolved",
+                    "draft",
+                ];
+                if ALLOWED.contains(&status) {
+                    Ok(())
+                } else {
+                    Err(DomainError::Validation(format!(
+                        "invalid status '{status}' for entity type '{}'",
+                        self.as_str()
+                    )))
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Inbox,
+    Todo,
+    InProgress,
+    Waiting,
+    Done,
+    Cancelled,
+}
+
+impl TaskStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Todo => "todo",
+            Self::InProgress => "in_progress",
+            Self::Waiting => "waiting",
+            Self::Done => "done",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(s: &str) -> DomainResult<Self> {
+        match s {
+            "inbox" => Ok(Self::Inbox),
+            "todo" => Ok(Self::Todo),
+            "in_progress" => Ok(Self::InProgress),
+            "waiting" => Ok(Self::Waiting),
+            "done" => Ok(Self::Done),
+            "cancelled" => Ok(Self::Cancelled),
+            _ => Err(DomainError::Validation(format!("invalid task status: {s}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectStatus {
+    Active,
+    OnHold,
+    Waiting,
+    Completed,
+    Cancelled,
+    Archived,
+}
+
+impl ProjectStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::OnHold => "on_hold",
+            Self::Waiting => "waiting",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+            Self::Archived => "archived",
+        }
+    }
+
+    pub fn parse(s: &str) -> DomainResult<Self> {
+        match s {
+            "active" => Ok(Self::Active),
+            "on_hold" => Ok(Self::OnHold),
+            "waiting" => Ok(Self::Waiting),
+            "completed" => Ok(Self::Completed),
+            "cancelled" => Ok(Self::Cancelled),
+            "archived" => Ok(Self::Archived),
+            _ => Err(DomainError::Validation(format!(
+                "invalid project status: {s}"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationType {
+    Contains,
+    ContributesTo,
+    DependsOn,
+    RelatesTo,
+    Requires,
+    Uses,
+    EvidenceFor,
+    RecordedIn,
+    DecidedBy,
+    ConstrainedBy,
+}
+
+impl RelationType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Contains => "contains",
+            Self::ContributesTo => "contributes_to",
+            Self::DependsOn => "depends_on",
+            Self::RelatesTo => "relates_to",
+            Self::Requires => "requires",
+            Self::Uses => "uses",
+            Self::EvidenceFor => "evidence_for",
+            Self::RecordedIn => "recorded_in",
+            Self::DecidedBy => "decided_by",
+            Self::ConstrainedBy => "constrained_by",
+        }
+    }
+
+    pub fn parse(s: &str) -> DomainResult<Self> {
+        match s {
+            "contains" => Ok(Self::Contains),
+            "contributes_to" => Ok(Self::ContributesTo),
+            "depends_on" => Ok(Self::DependsOn),
+            "relates_to" => Ok(Self::RelatesTo),
+            "requires" => Ok(Self::Requires),
+            "uses" => Ok(Self::Uses),
+            "evidence_for" => Ok(Self::EvidenceFor),
+            "recorded_in" => Ok(Self::RecordedIn),
+            "decided_by" => Ok(Self::DecidedBy),
+            "constrained_by" => Ok(Self::ConstrainedBy),
+            _ => Err(DomainError::Validation(format!("unknown relation type: {s}"))),
+        }
+    }
+
+    pub fn requires_acyclic(&self) -> bool {
+        matches!(self, Self::Contains | Self::DependsOn)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Actor {
+    pub actor_type: String,
+    pub actor_id: String,
+}
+
+impl Actor {
+    pub fn user() -> Self {
+        Self {
+            actor_type: "user".to_string(),
+            actor_id: "local".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Entity {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub entity_type: EntityType,
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub priority: Option<i64>,
+    pub properties_json: Value,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskDetails {
+    pub entity_id: String,
+    pub due_date: Option<String>,
+    pub due_at: Option<String>,
+    pub scheduled_at: Option<String>,
+    pub estimate_min: Option<i64>,
+    pub waiting_reason: Option<String>,
+    pub waiting_until: Option<String>,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntityWithDetails {
+    #[serde(flatten)]
+    pub entity: Entity,
+    pub task_details: Option<TaskDetails>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskDetailsInput {
+    pub due_date: Option<String>,
+    pub due_at: Option<String>,
+    pub scheduled_at: Option<String>,
+    pub estimate_min: Option<i64>,
+    pub waiting_reason: Option<String>,
+    pub waiting_until: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEntityInput {
+    #[serde(rename = "type")]
+    pub entity_type: EntityType,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: Option<String>,
+    pub priority: Option<i64>,
+    pub properties_json: Option<Value>,
+    pub task_details: Option<TaskDetailsInput>,
+    pub markdown: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UpdateEntityInput {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub status: Option<String>,
+    pub priority: Option<Option<i64>>,
+    pub properties_json: Option<Value>,
+    pub task_details: Option<TaskDetailsPatch>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskDetailsPatch {
+    pub due_date: Option<Option<String>>,
+    pub due_at: Option<Option<String>>,
+    pub scheduled_at: Option<Option<String>>,
+    pub estimate_min: Option<Option<i64>>,
+    pub waiting_reason: Option<Option<String>>,
+    pub waiting_until: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EntityFilter {
+    pub types: Option<Vec<EntityType>>,
+    pub statuses: Option<Vec<String>>,
+    #[serde(default)]
+    pub include_archived: bool,
+    pub parent_id: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Relation {
+    pub id: String,
+    pub source_id: String,
+    pub target_id: String,
+    #[serde(rename = "type")]
+    pub rel_type: RelationType,
+    pub properties_json: Value,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateRelationInput {
+    pub source_id: String,
+    pub target_id: String,
+    #[serde(rename = "type")]
+    pub rel_type: RelationType,
+    pub properties_json: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RelationFilter {
+    pub source_id: Option<String>,
+    pub target_id: Option<String>,
+    pub entity_id: Option<String>,
+    pub rel_type: Option<RelationType>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskAvailabilityState {
+    Ready,
+    Blocked,
+    Waiting,
+    ScheduledFuture,
+    Done,
+    Cancelled,
+    Inbox,
+    Archived,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskAvailability {
+    pub state: TaskAvailabilityState,
+    pub reasons: Vec<String>,
+    pub waiting_overdue: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AvailableTaskItem {
+    pub entity: Entity,
+    pub task_details: TaskDetails,
+    pub availability: TaskAvailability,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransitionWarning {
+    pub entity_id: String,
+    pub title: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskTransitionResult {
+    pub entity: EntityWithDetails,
+    pub availability: TaskAvailability,
+    pub warnings: Vec<TransitionWarning>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ProjectTaskCounts {
+    pub total: usize,
+    pub done: usize,
+    pub ready: usize,
+    pub blocked: usize,
+    pub waiting: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectNextAction {
+    pub project_id: String,
+    pub task: Option<EntityWithDetails>,
+    pub reason: String,
+    pub task_counts: ProjectTaskCounts,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultInfo {
+    pub path: String,
+    pub db_path: String,
+    pub schema_version: i64,
+    pub db_revision: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonSnapshot {
+    pub format_version: u32,
+    pub exported_at: String,
+    pub schema_version: i64,
+    pub entities: Vec<Entity>,
+    pub task_details: Vec<TaskDetails>,
+    pub relations: Vec<Relation>,
+    pub documents: Vec<Value>,
+    pub attachments: Vec<Value>,
+    pub workspaces: Vec<Value>,
+    pub canvas_positions: Vec<Value>,
+    pub change_sets: Vec<Value>,
+    pub change_log: Vec<Value>,
+    pub proposals: Vec<Value>,
+    pub settings: Vec<Value>,
+}
+
+pub fn validate_title(title: &str) -> DomainResult<String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation("title must not be empty".to_string()));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_priority(priority: Option<i64>) -> DomainResult<()> {
+    if let Some(p) = priority {
+        if !(1..=4).contains(&p) {
+            return Err(DomainError::Validation(format!(
+                "priority must be between 1 and 4, got {p}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_properties_object(value: Value) -> DomainResult<Value> {
+    if !value.is_object() {
+        return Err(DomainError::Validation(
+            "properties_json must be a JSON object".to_string(),
+        ));
+    }
+    Ok(value)
+}
+
+pub fn validate_date_only(date_str: &str) -> DomainResult<String> {
+    let parsed = NaiveDate::parse_from_str(date_str, "%Y-%m-%d").map_err(|e| {
+        DomainError::Validation(format!("invalid date '{date_str}' (expected YYYY-MM-DD): {e}"))
+    })?;
+    Ok(parsed.format("%Y-%m-%d").to_string())
+}
+
+pub fn validate_utc_timestamp(ts: &str) -> DomainResult<String> {
+    let parsed = DateTime::parse_from_rfc3339(ts).map_err(|e| {
+        DomainError::Validation(format!("invalid RFC3339 timestamp '{ts}': {e}"))
+    })?;
+    Ok(parsed.with_timezone(&Utc).to_rfc3339())
+}
+
+pub fn now_utc_rfc3339() -> String {
+    Utc::now().to_rfc3339()
+}

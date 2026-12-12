@@ -3,6 +3,15 @@
 //! Provides SQLite persistence, schema migrations, domain services,
 //! task state availability engine, and backup/export primitives.
 
+pub mod db;
+pub mod error;
+pub mod model;
+pub mod service;
+
+pub use db::Vault;
+pub use error::{ApiError, DomainError, DomainResult, ErrorCode};
+pub use model::*;
+
 pub fn core_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }

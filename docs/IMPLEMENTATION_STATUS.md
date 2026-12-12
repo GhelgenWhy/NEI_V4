@@ -1,6 +1,6 @@
 # NEI v4 — Implementation Status
 
-> **Current Phase:** Stage 1 — Core Data Engine (next)
+> **Current Phase:** Stage 2 — Full Graph Workspace (next)
 > **Rule:** Never mark an item done until implemented and verified.
 
 ## Stage Checklist (`AGENTS.md` §7)
@@ -13,11 +13,11 @@
 - [x] Verify Stage 0 Gate: desktop app launches, dev build/typecheck/tests pass, commands documented in `README.md`, no Electron, no mandatory network dependency
 
 ### Stage 1 — Core Data Engine
-- [ ] SQLite migrations (`rusqlite` bundled + FTS5 + WAL + `foreign_keys = ON` + `busy_timeout = 5000`), vault directory & settings persistence
-- [ ] Entity & Relation CRUD, filtering, soft archive, revisions, transactions, change sets
-- [ ] Task state engine, transactional DAG cycle checks (`contains`, `depends_on`), computed `Ready`/`Blocked` availability, deterministic next action
-- [ ] JSON snapshot export & consistent SQLite online backup API
-- [ ] Unit/integration tests for validation, persistence, cycle rejection, revision conflicts, and rollback
+- [x] SQLite migrations (`rusqlite` bundled + FTS5 + WAL + `foreign_keys = ON` + `busy_timeout = 5000`), vault directory & settings persistence (`crates/nei-core/src/db/`, `src-tauri/src/commands.rs`)
+- [x] Entity & Relation CRUD, filtering, soft archive, revisions, transactions, change sets (`crates/nei-core/src/service/{entity,relation,audit}.rs`)
+- [x] Task state engine, transactional DAG cycle checks (`contains`, `depends_on`), computed `Ready`/`Blocked` availability, deterministic next action (`crates/nei-core/src/service/task_engine.rs`)
+- [x] JSON snapshot export & consistent SQLite online backup API (`crates/nei-core/src/service/backup.rs`)
+- [x] Unit/integration tests for validation, persistence, cycle rejection, revision conflicts, and rollback (`crates/nei-core/tests/stage1_core.rs`)
 
 ### Stage 2 — Full Graph Workspace
 - [ ] Connect `@xyflow/react` to real `graph.query` data
@@ -67,6 +67,15 @@
 
 ## Verification Commands & Results
 
+### Stage 1 Verification
+- `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core` integration: 6/6, total 8 passed, 0 failed).
+- `cargo build --manifest-path src-tauri/Cargo.toml`: passed (exit 0).
+- `pnpm typecheck`: passed (exit 0).
+- `pnpm lint`: passed (exit 0).
+- `pnpm test` (`vitest run`): passed (`src/App.test.tsx`, 5/5 tests passed).
+- `pnpm build` (`tsc -b && vite build`): passed (exit 0).
+- Desktop launch smoke test (`.\target\debug\nei-desktop.exe`): launched and remained running (`DESKTOP_SMOKE_ALIVE=True`).
+
 ### Stage 0 Verification
 - `pnpm typecheck` (`tsc --noEmit`): passed (0 errors).
 - `pnpm lint` (`eslint .`): passed (0 errors).
@@ -85,8 +94,8 @@
 
 ## Known Blockers / Limitations
 
-- No Stage 0 blockers. Stage 1 data persistence and vault operations are not yet wired into the desktop shell UI (planned in Stage 1).
+- No Stage 1 blockers. Graph canvas (`@xyflow/react`), ELK layout, and live Inspector entity editing are next in Stage 2.
 
 ## Next Stage
 
-Proceed to **Stage 1 — Core Data Engine**: implement SQLite schema migrations, `Vault` management, Entity/Relation CRUD with optimistic concurrency and change logging, DAG cycle rejection, task availability engine, backup/export, and Tauri IPC wiring.
+Proceed to **Stage 2 — Full Graph Workspace**: implement `graph.query`, workspace/canvas position persistence, React Flow canvas, Focus graph navigation, live Inspector editing, and ELK.js auto-layout.

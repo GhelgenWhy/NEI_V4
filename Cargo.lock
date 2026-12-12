@@ -1986,6 +1986,7 @@ dependencies = [
 name = "nei-desktop"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "nei-core",
  "serde",
  "serde_json",

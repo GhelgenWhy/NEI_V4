@@ -14,12 +14,17 @@ export function TopBar() {
   const theme = useUiStore((s) => s.theme);
   const leftOpen = useUiStore((s) => s.leftOpen);
   const rightOpen = useUiStore((s) => s.rightOpen);
+  const vaultInfo = useUiStore((s) => s.vaultInfo);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
   const toggleLeft = useUiStore((s) => s.toggleLeft);
   const toggleRight = useUiStore((s) => s.toggleRight);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
 
   const currentNav = NAV_ITEMS.find((item) => item.id === activeSection);
+  const vaultName = vaultInfo
+    ? vaultInfo.path.split(/[\\/]/).filter(Boolean).pop() ?? vaultInfo.path
+    : "No vault";
 
   return (
     <header className="topbar" aria-label="Application bar">
@@ -59,6 +64,16 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => setVaultModalOpen(true)}
+          aria-label="Open or create vault"
+          title={vaultInfo ? `Active vault: ${vaultInfo.path}` : "Open or create a vault"}
+        >
+          Vault: {vaultName}
+        </button>
+
         <span className="workspace-meta" title="View and filter controls arrive with Graph and Execution stages">
           View · Filter
         </span>

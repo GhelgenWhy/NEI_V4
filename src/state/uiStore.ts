@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { VaultInfo } from "../api/tauri";
 
 export type NavSection =
   | "today"
@@ -105,6 +106,9 @@ interface UiState {
   rightOpen: boolean;
   rightWidth: number;
   commandPaletteOpen: boolean;
+  vaultModalOpen: boolean;
+  vaultInfo: VaultInfo | null;
+  vaultError: string | null;
   setActiveSection: (section: NavSection) => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
@@ -113,6 +117,9 @@ interface UiState {
   setLeftWidth: (width: number) => void;
   setRightWidth: (width: number) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setVaultModalOpen: (open: boolean) => void;
+  setVaultInfo: (info: VaultInfo | null) => void;
+  setVaultError: (error: string | null) => void;
 }
 
 const initialPrefs = typeof window !== "undefined" ? readStoredPrefs() : {};
@@ -125,6 +132,9 @@ export const useUiStore = create<UiState>((set, get) => ({
   rightOpen: initialPrefs.rightOpen ?? true,
   rightWidth: clampRightWidth(initialPrefs.rightWidth ?? 320),
   commandPaletteOpen: false,
+  vaultModalOpen: false,
+  vaultInfo: null,
+  vaultError: null,
 
   setActiveSection: (activeSection) => set({ activeSection }),
 
@@ -206,4 +216,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setVaultModalOpen: (vaultModalOpen) => set({ vaultModalOpen }),
+  setVaultInfo: (vaultInfo) => set({ vaultInfo }),
+  setVaultError: (vaultError) => set({ vaultError }),
 }));

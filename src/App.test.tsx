@@ -15,6 +15,9 @@ describe("NEI v4 Desktop Shell", () => {
       rightOpen: true,
       rightWidth: 320,
       commandPaletteOpen: false,
+      vaultModalOpen: false,
+      vaultInfo: null,
+      vaultError: null,
     });
   });
 
@@ -76,5 +79,16 @@ describe("NEI v4 Desktop Shell", () => {
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
+  });
+
+  it("opens and closes the vault selector dialog", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "Open or create vault" }));
+    expect(screen.getByRole("dialog", { name: "Open or create vault" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Open or create vault" })).not.toBeInTheDocument();
   });
 });

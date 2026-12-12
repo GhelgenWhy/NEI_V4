@@ -1,0 +1,221 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use chrono::Utc;
+use nei_core::service::{backup, entity, relation, task_engine};
+use nei_core::{
+    Actor, ApiError, AvailableTaskItem, CreateEntityInput, CreateRelationInput, DomainError,
+    Entity, EntityFilter, EntityWithDetails, ErrorCode, JsonSnapshot, ProjectNextAction, Relation,
+    RelationFilter, TaskStatus, TaskTransitionResult, UpdateEntityInput, Vault, VaultInfo,
+};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub last_vault_path: Option<String>,
+}
+
+pub struct AppState {
+    pub vault: Mutex<Option<Vault>>,
+    pub config_path: PathBuf,
+}
+
+impl AppState {
+    pub fn load_config(config_path: &Path) -> AppConfig {
+        if let Ok(raw) = fs::read_to_string(config_path) {
+            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                return cfg;
+            }
+        }
+        AppConfig::default()
+    }
+
+    pub fn save_config(&self, cfg: &AppConfig) -> Result<(), ApiError> {
+        if let Some(parent) = self.config_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| ApiError {
+                code: ErrorCode::Internal,
+                message: format!("failed to create config directory: {e}"),
+            })?;
+        }
+        let json = serde_json::to_string_pretty(cfg).map_err(|e| ApiError {
+            code: ErrorCode::Internal,
+            message: format!("failed to serialize app config: {e}"),
+        })?;
+        fs::write(&self.config_path, json).map_err(|e| ApiError {
+            code: ErrorCode::Internal,
+            message: format!("failed to write app config: {e}"),
+        })?;
+        Ok(())
+    }
+
+    fn with_vault<F, T>(&self, f: F) -> Result<T, ApiError>
+    where
+        F: FnOnce(&Vault) -> Result<T, DomainError>,
+    {
+        let guard = self.vault.lock().map_err(|_| ApiError {
+            code: ErrorCode::Internal,
+            message: "vault state lock poisoned".to_string(),
+        })?;
+        let vault = guard.as_ref().ok_or_else(|| ApiError {
+            code: ErrorCode::NotFound,
+            message: "no vault is currently open".to_string(),
+        })?;
+        f(vault).map_err(|e| e.to_api_error())
+    }
+}
+
+#[tauri::command]
+pub fn vault_status(state: State<'_, AppState>) -> Result<Option<VaultInfo>, ApiError> {
+    let guard = state.vault.lock().map_err(|_| ApiError {
+        code: ErrorCode::Internal,
+        message: "vault state lock poisoned".to_string(),
+    })?;
+    match guard.as_ref() {
+        Some(v) => v.info().map(Some).map_err(|e| e.to_api_error()),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub fn vault_open_or_create(
+    state: State<'_, AppState>,
+    path: String,
+    create_if_missing: Option<bool>,
+) -> Result<VaultInfo, ApiError> {
+    let vault = if create_if_missing.unwrap_or(true) {
+        Vault::open_or_create(&path)
+    } else {
+        Vault::open_existing(&path)
+    }
+    .map_err(|e| e.to_api_error())?;
+
+    let info = vault.info().map_err(|e| e.to_api_error())?;
+    {
+        let mut guard = state.vault.lock().map_err(|_| ApiError {
+            code: ErrorCode::Internal,
+            message: "vault state lock poisoned".to_string(),
+        })?;
+        *guard = Some(vault);
+    }
+
+    state.save_config(&AppConfig {
+        last_vault_path: Some(info.path.clone()),
+    })?;
+
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn entity_create(
+    state: State<'_, AppState>,
+    input: CreateEntityInput,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::create_entity(v, input, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_get(state: State<'_, AppState>, id: String) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::get_entity(v, &id))
+}
+
+#[tauri::command]
+pub fn entity_update(
+    state: State<'_, AppState>,
+    id: String,
+    patch: UpdateEntityInput,
+    expected_revision: i64,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::update_entity(v, &id, patch, expected_revision, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_archive(
+    state: State<'_, AppState>,
+    id: String,
+    expected_revision: i64,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::archive_entity(v, &id, expected_revision, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_list(
+    state: State<'_, AppState>,
+    filter: Option<EntityFilter>,
+) -> Result<Vec<Entity>, ApiError> {
+    state.with_vault(|v| entity::list_entities(v, filter.unwrap_or_default()))
+}
+
+#[tauri::command]
+pub fn relation_create(
+    state: State<'_, AppState>,
+    input: CreateRelationInput,
+) -> Result<Relation, ApiError> {
+    state.with_vault(|v| relation::create_relation(v, input, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn relation_delete(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
+    state.with_vault(|v| relation::delete_relation(v, &id, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn relation_list(
+    state: State<'_, AppState>,
+    filter: Option<RelationFilter>,
+) -> Result<Vec<Relation>, ApiError> {
+    state.with_vault(|v| relation::list_relations(v, filter.unwrap_or_default()))
+}
+
+#[tauri::command]
+pub fn task_transition(
+    state: State<'_, AppState>,
+    id: String,
+    status: TaskStatus,
+    expected_revision: i64,
+) -> Result<TaskTransitionResult, ApiError> {
+    state.with_vault(|v| {
+        task_engine::transition_task(
+            v,
+            &id,
+            status,
+            expected_revision,
+            &Actor::user(),
+            Utc::now(),
+        )
+    })
+}
+
+#[tauri::command]
+pub fn task_available(
+    state: State<'_, AppState>,
+    filter: Option<EntityFilter>,
+) -> Result<Vec<AvailableTaskItem>, ApiError> {
+    state.with_vault(|v| {
+        task_engine::list_available_tasks(v, filter.unwrap_or_default(), Utc::now())
+    })
+}
+
+#[tauri::command]
+pub fn project_next_action(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<ProjectNextAction, ApiError> {
+    state.with_vault(|v| task_engine::compute_project_next_action(v, &project_id, Utc::now()))
+}
+
+#[tauri::command]
+pub fn export_json_snapshot(state: State<'_, AppState>) -> Result<JsonSnapshot, ApiError> {
+    state.with_vault(backup::export_json_snapshot)
+}
+
+#[tauri::command]
+pub fn backup_sqlite(state: State<'_, AppState>, dest_path: String) -> Result<(), ApiError> {
+    state.with_vault(|v| backup::backup_sqlite(v, &dest_path))
+}
+
+#[tauri::command]
+pub fn db_revision(state: State<'_, AppState>) -> Result<i64, ApiError> {
+    state.with_vault(|v| v.db_revision())
+}

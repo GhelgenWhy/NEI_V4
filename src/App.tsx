@@ -4,6 +4,8 @@ import { Sidebar } from "./components/Sidebar";
 import { MainWorkspace } from "./components/MainWorkspace";
 import { Inspector } from "./components/Inspector";
 import { CommandPalette } from "./components/CommandPalette";
+import { VaultModal } from "./components/VaultModal";
+import { getVaultStatus } from "./api/tauri";
 import { useUiStore } from "./state/uiStore";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -26,6 +28,8 @@ export function App() {
   const setLeftWidth = useUiStore((s) => s.setLeftWidth);
   const setRightWidth = useUiStore((s) => s.setRightWidth);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
+  const setVaultInfo = useUiStore((s) => s.setVaultInfo);
 
   const draggingSideRef = useRef<"left" | "right" | null>(null);
   const startXRef = useRef(0);
@@ -36,9 +40,22 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    void getVaultStatus()
+      .then((info) => {
+        if (info) {
+          setVaultInfo(info);
+        }
+      })
+      .catch(() => {
+        // Ignore when outside Tauri runtime.
+      });
+  }, [setVaultInfo]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setCommandPaletteOpen(false);
+        setVaultModalOpen(false);
         return;
       }
 
@@ -54,7 +71,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen]);
+  }, [setCommandPaletteOpen, setVaultModalOpen]);
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
@@ -118,6 +135,7 @@ export function App() {
       </div>
 
       <CommandPalette />
+      <VaultModal />
     </div>
   );
 }
