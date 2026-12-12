@@ -82,6 +82,11 @@ pub fn run() {
             commands::history_list,
             commands::history_undo,
             commands::restore_json_snapshot,
+            commands::proposal_create,
+            commands::proposal_list,
+            commands::proposal_preview,
+            commands::proposal_apply,
+            commands::proposal_reject,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEI desktop application");

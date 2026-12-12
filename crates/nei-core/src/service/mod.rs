@@ -6,6 +6,7 @@ pub mod entity;
 pub mod graph;
 pub mod history;
 pub mod obsidian_import;
+pub mod proposal;
 pub mod relation;
 pub mod search;
 pub mod settings;

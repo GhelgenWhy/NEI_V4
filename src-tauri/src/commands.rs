@@ -4,17 +4,18 @@ use std::sync::Mutex;
 
 use chrono::Utc;
 use nei_core::service::{
-    attachment, backup, document, entity, graph, history, obsidian_import, relation, search,
-    settings, task_engine, timeline, today, workspace,
+    attachment, backup, document, entity, graph, history, obsidian_import, proposal, relation,
+    search, settings, task_engine, timeline, today, workspace,
 };
 use nei_core::{
     Actor, ApiError, AttachmentRecord, AvailableTaskItem, BacklinkItem, CanvasPosition,
     CanvasPositionInput, ChangeSetRecord, CreateEntityInput, CreateRelationInput,
     CreateWorkspaceInput, DocumentRecord, DomainError, Entity, EntityFilter, EntityWithDetails,
     ErrorCode, GraphQueryInput, GraphQueryResult, ImportPreview, ImportReport, JsonSnapshot,
-    ProjectNextAction, ProjectOverview, Relation, RelationFilter, SearchInput, SearchResult,
-    TaskStatus, TaskTransitionResult, TimelineFilter, TimelineItem, TodaySummary,
-    UpdateEntityInput, UpdateWorkspaceInput, Vault, VaultInfo, Workspace, WorkspaceWithPositions,
+    ProjectNextAction, ProjectOverview, ProposalOperation, ProposalPreview, ProposalRecord,
+    Relation, RelationFilter, SearchInput, SearchResult, TaskStatus, TaskTransitionResult,
+    TimelineFilter, TimelineItem, TodaySummary, UpdateEntityInput, UpdateWorkspaceInput, Vault,
+    VaultInfo, Workspace, WorkspaceWithPositions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -433,4 +434,51 @@ pub fn restore_json_snapshot(
     target_dir: String,
 ) -> Result<VaultInfo, ApiError> {
     backup::restore_json_snapshot(&snapshot, Path::new(&target_dir)).map_err(|e| e.to_api_error())
+}
+
+#[tauri::command]
+pub fn proposal_create(
+    state: State<'_, AppState>,
+    actor_id: String,
+    source_ref: Option<String>,
+    operations: Vec<ProposalOperation>,
+) -> Result<ProposalRecord, ApiError> {
+    state.with_vault(|v| {
+        proposal::create_proposal(v, &actor_id, source_ref.as_deref(), operations)
+    })
+}
+
+#[tauri::command]
+pub fn proposal_list(
+    state: State<'_, AppState>,
+    status: Option<String>,
+) -> Result<Vec<ProposalRecord>, ApiError> {
+    state.with_vault(|v| proposal::list_proposals(v, status.as_deref()))
+}
+
+#[tauri::command]
+pub fn proposal_preview(
+    state: State<'_, AppState>,
+    proposal_id: String,
+) -> Result<ProposalPreview, ApiError> {
+    state.with_vault(|v| proposal::preview_proposal(v, &proposal_id))
+}
+
+#[tauri::command]
+pub fn proposal_apply(
+    state: State<'_, AppState>,
+    proposal_id: String,
+    selected_operation_ids: Option<Vec<String>>,
+) -> Result<ProposalRecord, ApiError> {
+    state.with_vault(|v| {
+        proposal::apply_proposal(v, &proposal_id, selected_operation_ids, &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn proposal_reject(
+    state: State<'_, AppState>,
+    proposal_id: String,
+) -> Result<ProposalRecord, ApiError> {
+    state.with_vault(|v| proposal::reject_proposal(v, &proposal_id, &Actor::user()))
 }

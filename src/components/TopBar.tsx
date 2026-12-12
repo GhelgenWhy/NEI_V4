@@ -15,11 +15,13 @@ export function TopBar() {
   const leftOpen = useUiStore((s) => s.leftOpen);
   const rightOpen = useUiStore((s) => s.rightOpen);
   const vaultInfo = useUiStore((s) => s.vaultInfo);
+  const pendingProposalsCount = useUiStore((s) => s.pendingProposalsCount);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
   const toggleLeft = useUiStore((s) => s.toggleLeft);
   const toggleRight = useUiStore((s) => s.toggleRight);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
+  const setProposalsModalOpen = useUiStore((s) => s.setProposalsModalOpen);
 
   const currentNav = NAV_ITEMS.find((item) => item.id === activeSection);
   const vaultName = vaultInfo
@@ -64,6 +66,18 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
+        {vaultInfo && (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setProposalsModalOpen(true)}
+            aria-label="Review agent proposals"
+            title="Review external agent proposals"
+          >
+            Proposals{pendingProposalsCount > 0 ? ` (${pendingProposalsCount})` : ""}
+          </button>
+        )}
+
         <button
           type="button"
           className="icon-button"

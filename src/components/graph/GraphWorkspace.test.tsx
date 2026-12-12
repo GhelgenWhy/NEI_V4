@@ -68,6 +68,8 @@ describe("GraphWorkspace and Live Inspector", () => {
       rightWidth: 320,
       commandPaletteOpen: false,
       quickCaptureOpen: false,
+      proposalsModalOpen: false,
+      pendingProposalsCount: 0,
       vaultModalOpen: false,
       vaultInfo: {
         path: "D:\\TestVault",

@@ -677,6 +677,46 @@ pub struct ChangeSetRecord {
     pub entries: Vec<ChangeLogEntry>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProposalOperation {
+    pub operation_id: String,
+    pub kind: String,
+    pub payload: Value,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProposalRecord {
+    pub id: String,
+    pub actor_id: String,
+    pub source_ref: Option<String>,
+    pub operations: Vec<ProposalOperation>,
+    pub status: String,
+    pub created_at: String,
+    pub applied_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProposalDiffItem {
+    pub operation_id: String,
+    pub kind: String,
+    pub target_id: Option<String>,
+    pub reason: Option<String>,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
+    pub status: String,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProposalPreview {
+    pub proposal_id: String,
+    pub status: String,
+    pub items: Vec<ProposalDiffItem>,
+    pub can_apply: bool,
+    pub conflict_count: usize,
+}
+
 pub fn validate_title(title: &str) -> DomainResult<String> {
     let trimmed = title.trim();
     if trimmed.is_empty() {

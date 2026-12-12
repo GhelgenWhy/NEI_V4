@@ -114,6 +114,8 @@ interface UiState {
   rightWidth: number;
   commandPaletteOpen: boolean;
   quickCaptureOpen: boolean;
+  proposalsModalOpen: boolean;
+  pendingProposalsCount: number;
   vaultModalOpen: boolean;
   vaultInfo: VaultInfo | null;
   vaultError: string | null;
@@ -133,6 +135,8 @@ interface UiState {
   setRightWidth: (width: number) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setQuickCaptureOpen: (open: boolean) => void;
+  setProposalsModalOpen: (open: boolean) => void;
+  setPendingProposalsCount: (count: number) => void;
   setVaultModalOpen: (open: boolean) => void;
   setVaultInfo: (info: VaultInfo | null) => void;
   setVaultError: (error: string | null) => void;
@@ -159,6 +163,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   rightWidth: clampRightWidth(initialPrefs.rightWidth ?? 320),
   commandPaletteOpen: false,
   quickCaptureOpen: false,
+  proposalsModalOpen: false,
+  pendingProposalsCount: 0,
   vaultModalOpen: false,
   vaultInfo: null,
   vaultError: null,
@@ -251,6 +257,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setQuickCaptureOpen: (quickCaptureOpen) => set({ quickCaptureOpen }),
+  setProposalsModalOpen: (proposalsModalOpen) => set({ proposalsModalOpen }),
+  setPendingProposalsCount: (pendingProposalsCount) => set({ pendingProposalsCount }),
   setVaultModalOpen: (vaultModalOpen) => set({ vaultModalOpen }),
   setVaultInfo: (vaultInfo) => set({ vaultInfo }),
   setVaultError: (vaultError) => set({ vaultError }),

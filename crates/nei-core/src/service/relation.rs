@@ -44,7 +44,7 @@ fn row_to_relation(row: &Row<'_>) -> rusqlite::Result<Relation> {
     })
 }
 
-fn check_reachable(
+pub(crate) fn check_reachable(
     conn: &Connection,
     start_id: &str,
     goal_id: &str,

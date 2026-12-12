@@ -301,6 +301,42 @@ export interface ChangeSetRecord {
   entries: ChangeLogEntry[];
 }
 
+export interface ProposalOperation {
+  operation_id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  reason: string | null;
+}
+
+export interface ProposalRecord {
+  id: string;
+  actor_id: string;
+  source_ref: string | null;
+  operations: ProposalOperation[];
+  status: string;
+  created_at: string;
+  applied_at: string | null;
+}
+
+export interface ProposalDiffItem {
+  operation_id: string;
+  kind: string;
+  target_id: string | null;
+  reason: string | null;
+  before: unknown;
+  after: unknown;
+  status: "valid" | "conflict" | "duplicate" | "invalid";
+  message: string | null;
+}
+
+export interface ProposalPreview {
+  proposal_id: string;
+  status: string;
+  items: ProposalDiffItem[];
+  can_apply: boolean;
+  conflict_count: number;
+}
+
 export interface CreateEntityInput {
   type: EntityType;
   title: string;
@@ -622,4 +658,35 @@ export async function historyList(
 export async function historyUndo(changeSetId: string): Promise<ChangeSetRecord> {
   requireTauri();
   return invoke<ChangeSetRecord>("history_undo", { changeSetId });
+}
+
+export async function dbRevision(): Promise<number> {
+  requireTauri();
+  return invoke<number>("db_revision");
+}
+
+export async function proposalList(status?: string): Promise<ProposalRecord[]> {
+  requireTauri();
+  return invoke<ProposalRecord[]>("proposal_list", { status: status ?? null });
+}
+
+export async function proposalPreview(proposalId: string): Promise<ProposalPreview> {
+  requireTauri();
+  return invoke<ProposalPreview>("proposal_preview", { proposalId });
+}
+
+export async function proposalApply(
+  proposalId: string,
+  selectedOperationIds?: string[],
+): Promise<ProposalRecord> {
+  requireTauri();
+  return invoke<ProposalRecord>("proposal_apply", {
+    proposalId,
+    selectedOperationIds: selectedOperationIds ?? null,
+  });
+}
+
+export async function proposalReject(proposalId: string): Promise<ProposalRecord> {
+  requireTauri();
+  return invoke<ProposalRecord>("proposal_reject", { proposalId });
 }

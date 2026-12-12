@@ -6,7 +6,8 @@ import { Inspector } from "./components/Inspector";
 import { CommandPalette } from "./components/CommandPalette";
 import { VaultModal } from "./components/VaultModal";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
-import { getVaultStatus } from "./api/tauri";
+import { ProposalsModal } from "./components/ProposalsModal";
+import { dbRevision, getVaultStatus, isTauriRuntime, proposalList } from "./api/tauri";
 import { useUiStore } from "./state/uiStore";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -30,9 +31,14 @@ export function App() {
   const setRightWidth = useUiStore((s) => s.setRightWidth);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
+  const setProposalsModalOpen = useUiStore((s) => s.setProposalsModalOpen);
+  const setPendingProposalsCount = useUiStore((s) => s.setPendingProposalsCount);
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
   const setVaultInfo = useUiStore((s) => s.setVaultInfo);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
+  const vaultInfo = useUiStore((s) => s.vaultInfo);
+  const vaultPath = vaultInfo?.path ?? null;
 
   const draggingSideRef = useRef<"left" | "right" | null>(null);
   const startXRef = useRef(0);
@@ -55,13 +61,54 @@ export function App() {
   }, [setVaultInfo]);
 
   useEffect(() => {
+    if (!vaultPath || !isTauriRuntime()) {
+      return;
+    }
+
+    const syncRevision = async () => {
+      try {
+        const latestRev = await dbRevision();
+        const current = useUiStore.getState().vaultInfo;
+        if (current && latestRev !== current.db_revision) {
+          setVaultInfo({ ...current, db_revision: latestRev });
+          bumpDataVersion();
+        }
+        const pending = await proposalList("pending");
+        setPendingProposalsCount(pending.length);
+      } catch {
+        // Ignore transient polling errors.
+      }
+    };
+
+    void syncRevision();
+    const timer = window.setInterval(() => {
+      void syncRevision();
+    }, 1500);
+    const onFocus = () => {
+      void syncRevision();
+    };
+    window.addEventListener("focus", onFocus);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [vaultPath, setVaultInfo, setPendingProposalsCount, bumpDataVersion]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         const state = useUiStore.getState();
-        if (state.commandPaletteOpen || state.vaultModalOpen || state.quickCaptureOpen) {
+        if (
+          state.commandPaletteOpen ||
+          state.vaultModalOpen ||
+          state.quickCaptureOpen ||
+          state.proposalsModalOpen
+        ) {
           setCommandPaletteOpen(false);
           setVaultModalOpen(false);
           setQuickCaptureOpen(false);
+          setProposalsModalOpen(false);
         } else if (state.selectedEntityId) {
           setSelectedEntityId(null);
         }
@@ -83,7 +130,13 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, setQuickCaptureOpen, setVaultModalOpen, setSelectedEntityId]);
+  }, [
+    setCommandPaletteOpen,
+    setQuickCaptureOpen,
+    setProposalsModalOpen,
+    setVaultModalOpen,
+    setSelectedEntityId,
+  ]);
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
@@ -148,6 +201,7 @@ export function App() {
 
       <CommandPalette />
       <QuickCaptureModal />
+      <ProposalsModal />
       <VaultModal />
     </div>
   );

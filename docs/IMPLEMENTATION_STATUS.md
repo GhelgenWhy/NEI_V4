@@ -1,6 +1,6 @@
 # NEI v4 — Implementation Status
 
-> **Current Phase:** Stage 5 — Agent Interaction (next)
+> **Current Phase:** Stage 6 — Full Personal Knowledge Base Extensions (next)
 > **Rule:** Never mark an item done until implemented and verified.
 
 ## Stage Checklist (`AGENTS.md` §7)
@@ -42,11 +42,11 @@
 - [x] History view and safe undo without overwriting newer edits (`crates/nei-core/src/service/history.rs`, `src/components/Inspector.tsx`); note: full redo stack is intentionally not implemented — undo creates a reverse `change_set` that can itself be undone as latest change.
 
 ### Stage 5 — Agent Interaction
-- [ ] Local CLI (`crates/nei-cli`) over shared `crates/nei-core`
-- [ ] MCP stdio server adapter and agent setup documentation
-- [ ] Proposal schema, preview/diff, apply/reject, actor identity, revision checks, idempotent `operation_id`
-- [ ] UI polling sync on external commits and scope safety boundaries
-- [ ] Daily audit ingest agent prompt template & concurrency/stale-revision tests
+- [x] Local CLI (`crates/nei-cli`) over shared `crates/nei-core` (`crates/nei-cli/src/main.rs`)
+- [x] MCP stdio server adapter and agent setup documentation (`crates/nei-cli/src/mcp.rs`, `docs/AGENT_PROTOCOL.md`)
+- [x] Proposal schema, preview/diff, apply/reject, actor identity, revision checks, idempotent `operation_id` (`crates/nei-core/src/service/proposal.rs`, `src/components/ProposalsModal.tsx`)
+- [x] UI polling sync on external commits and scope safety boundaries (`src/App.tsx` 1500ms + focus revision polling)
+- [x] Daily audit ingest agent prompt template & concurrency/stale-revision tests (`docs/AGENT_PROTOCOL.md`, `crates/nei-core/tests/stage5_agent.rs`, `crates/nei-cli/tests/cli_and_mcp.rs`, `src/components/ProposalsModal.test.tsx`)
 
 ### Stage 6 — Full Personal Knowledge Base Extensions
 - [ ] Skills workspace (`unknown` / `familiar` / `understood` / `applied` / `independent`) with evidence links and assessment dates
@@ -66,6 +66,15 @@
 ---
 
 ## Verification Commands & Results
+
+### Stage 5 Verification
+- `cargo test --workspace`: passed (`nei-cli`: 1/1, `cli_and_mcp`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, `stage4_knowledge`: 4/4, `stage5_agent`: 1/1, total 17 passed, 0 failed).
+- `cargo build --manifest-path src-tauri/Cargo.toml`: passed (exit 0).
+- `pnpm typecheck`: passed (exit 0).
+- `pnpm lint`: passed (0 errors, 0 warnings, exit 0).
+- `pnpm test` (`vitest run`): passed (`ProposalsModal.test.tsx`: 1/1, `App.test.tsx`: 5/5, `ExecutionViews.test.tsx`: 2/2, `KnowledgeViews.test.tsx`: 3/3, `GraphWorkspace.test.tsx`: 3/3, total 14 passed).
+- `pnpm build` (`tsc -b && vite build`): passed (exit 0).
+- Desktop launch smoke test (`.\target\debug\nei-desktop.exe`): launched and remained running (`DESKTOP_SMOKE_ALIVE=True`).
 
 ### Stage 4 Verification
 - `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, `stage4_knowledge`: 4/4, total 15 passed, 0 failed).
@@ -121,8 +130,8 @@
 
 ## Known Blockers / Limitations
 
-- No Stage 4 blockers. Full redo is omitted in favor of safe reverse-change-set undo (documented above). Stage 5 adds CLI (`crates/nei-cli`), MCP stdio adapter, Proposal workflow, and live UI polling sync.
+- No Stage 5 blockers. Stage 6 implements Skills levels & evidence, Habits occurrences, Metrics values/charts, Decisions/Constraints review reminders, and People/Resources.
 
 ## Next Stage
 
-Proceed to **Stage 5 — Agent Interaction**: implement full CLI over `crates/nei-core`, MCP stdio server, proposal schema/preview/apply/reject with idempotency and revision checks, UI revision polling, and ingest prompt template.
+Proceed to **Stage 6 — Full Personal Knowledge Base Extensions**: add Migration 2 (`habit_occurrences`, `metric_values`), `extensions.rs`, `SkillsView.tsx`, and tests.
