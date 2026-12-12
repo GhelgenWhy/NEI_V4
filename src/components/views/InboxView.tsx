@@ -1,0 +1,120 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  entityArchive,
+  entityList,
+  entityUpdate,
+  formatApiError,
+  type Entity,
+} from "../../api/tauri";
+import { useUiStore } from "../../state/uiStore";
+
+export function InboxView() {
+  const dataVersion = useUiStore((s) => s.dataVersion);
+  const selectedEntityId = useUiStore((s) => s.selectedEntityId);
+  const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
+  const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
+
+  const [items, setItems] = useState<Entity[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setErrorMsg(null);
+    try {
+      const list = await entityList({ statuses: ["inbox"], limit: 300 });
+      setItems(list);
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load, dataVersion]);
+
+  const handleTriage = async (item: Entity, nextStatus: string) => {
+    try {
+      await entityUpdate(item.id, { status: nextStatus }, item.revision);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  };
+
+  const handleArchive = async (item: Entity) => {
+    try {
+      await entityArchive(item.id, item.revision);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  };
+
+  return (
+    <div className="view-stack">
+      <div className="view-toolbar">
+        <span className="workspace-meta">
+          {items.length} item(s) awaiting triage or linking
+        </span>
+        <button
+          type="button"
+          className="graph-btn graph-btn-accent"
+          onClick={() => setQuickCaptureOpen(true)}
+        >
+          + Quick Capture (Ctrl+N)
+        </button>
+      </div>
+
+      {errorMsg && (
+        <p className="error-text" role="alert">
+          {errorMsg}
+        </p>
+      )}
+
+      {items.length === 0 ? (
+        <p className="workspace-meta">Inbox is empty.</p>
+      ) : (
+        <ul className="entity-list">
+          {items.map((item) => (
+            <li
+              key={item.id}
+              className={`entity-row ${selectedEntityId === item.id ? "is-selected" : ""}`}
+            >
+              <div className="entity-row-main">
+                <button
+                  type="button"
+                  className="entity-title-btn"
+                  onClick={() => setSelectedEntityId(item.id)}
+                >
+                  {item.title}
+                </button>
+                <div className="entity-meta-row">
+                  <span className="status-badge">{item.type}</span>
+                  <span className="workspace-meta">{item.created_at}</span>
+                </div>
+              </div>
+              <div className="entity-row-actions">
+                <button
+                  type="button"
+                  className="graph-btn"
+                  onClick={() =>
+                    handleTriage(item, item.type === "task" ? "todo" : "active")
+                  }
+                >
+                  {item.type === "task" ? "Move to Todo" : "Activate"}
+                </button>
+                <button
+                  type="button"
+                  className="graph-btn"
+                  onClick={() => handleArchive(item)}
+                >
+                  Archive
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

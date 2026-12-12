@@ -537,6 +537,25 @@ pub struct WorkspaceWithPositions {
     pub positions: Vec<CanvasPosition>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TodaySummary {
+    pub focus_tasks: Vec<AvailableTaskItem>,
+    pub ready_tasks: Vec<AvailableTaskItem>,
+    pub overdue_tasks: Vec<AvailableTaskItem>,
+    pub upcoming_deadlines: Vec<AvailableTaskItem>,
+    pub waiting_tasks: Vec<AvailableTaskItem>,
+    pub blocked_tasks: Vec<AvailableTaskItem>,
+    pub scheduled_tasks: Vec<AvailableTaskItem>,
+    pub done_recent: Vec<AvailableTaskItem>,
+    pub inbox_items: Vec<Entity>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectOverview {
+    pub project: Entity,
+    pub next_action: ProjectNextAction,
+}
+
 pub fn validate_title(title: &str) -> DomainResult<String> {
     let trimmed = title.trim();
     if trimmed.is_empty() {

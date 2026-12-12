@@ -189,6 +189,29 @@ export interface ProjectNextAction {
   };
 }
 
+export interface AvailableTaskItem {
+  entity: Entity;
+  task_details: TaskDetails;
+  availability: TaskAvailability;
+}
+
+export interface TodaySummary {
+  focus_tasks: AvailableTaskItem[];
+  ready_tasks: AvailableTaskItem[];
+  overdue_tasks: AvailableTaskItem[];
+  upcoming_deadlines: AvailableTaskItem[];
+  waiting_tasks: AvailableTaskItem[];
+  blocked_tasks: AvailableTaskItem[];
+  scheduled_tasks: AvailableTaskItem[];
+  done_recent: AvailableTaskItem[];
+  inbox_items: Entity[];
+}
+
+export interface ProjectOverview {
+  project: Entity;
+  next_action: ProjectNextAction;
+}
+
 export interface CreateEntityInput {
   type: EntityType;
   title: string;
@@ -396,4 +419,34 @@ export async function workspaceRemovePosition(
 export async function demoSeed(): Promise<number> {
   requireTauri();
   return invoke<number>("demo_seed");
+}
+
+export async function todaySummary(localDate?: string): Promise<TodaySummary> {
+  requireTauri();
+  return invoke<TodaySummary>("today_summary", {
+    localDate: localDate ?? null,
+  });
+}
+
+export async function projectsOverview(): Promise<ProjectOverview[]> {
+  requireTauri();
+  return invoke<ProjectOverview[]>("projects_overview");
+}
+
+export async function settingGet(key: string): Promise<unknown> {
+  requireTauri();
+  return invoke<unknown>("setting_get", { key });
+}
+
+export async function settingSet(key: string, value: unknown): Promise<unknown> {
+  requireTauri();
+  return invoke<unknown>("setting_set", { key, value });
+}
+
+export async function entityUnarchive(
+  id: string,
+  expectedRevision: number,
+): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_unarchive", { id, expectedRevision });
 }

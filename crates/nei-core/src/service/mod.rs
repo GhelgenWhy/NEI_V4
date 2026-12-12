@@ -3,5 +3,7 @@ pub mod backup;
 pub mod entity;
 pub mod graph;
 pub mod relation;
+pub mod settings;
 pub mod task_engine;
+pub mod today;
 pub mod workspace;

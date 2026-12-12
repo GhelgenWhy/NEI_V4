@@ -1,0 +1,360 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  formatApiError,
+  settingSet,
+  taskTransition,
+  todaySummary,
+  type AvailableTaskItem,
+  type TaskStatus,
+  type TodaySummary,
+} from "../../api/tauri";
+import { useUiStore } from "../../state/uiStore";
+
+type TodayFilter =
+  | "overview"
+  | "ready"
+  | "blocked"
+  | "waiting"
+  | "overdue"
+  | "scheduled"
+  | "done";
+
+function localDateIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function TodayView() {
+  const dataVersion = useUiStore((s) => s.dataVersion);
+  const selectedEntityId = useUiStore((s) => s.selectedEntityId);
+  const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const setActiveSection = useUiStore((s) => s.setActiveSection);
+  const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
+  const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
+  const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
+
+  const [summary, setSummary] = useState<TodaySummary | null>(null);
+  const [filter, setFilter] = useState<TodayFilter>("overview");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setErrorMsg(null);
+    try {
+      const res = await todaySummary(localDateIso());
+      setSummary(res);
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load, dataVersion]);
+
+  const handleTransition = async (item: AvailableTaskItem, status: TaskStatus) => {
+    setErrorMsg(null);
+    setWarningMsg(null);
+    try {
+      const res = await taskTransition(item.entity.id, status, item.entity.revision);
+      if (res.warnings.length > 0) {
+        setWarningMsg(res.warnings.map((w) => w.message).join(" "));
+      }
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  };
+
+  const toggleFocus = async (taskId: string) => {
+    if (!summary) return;
+    const current = summary.focus_tasks.map((t) => t.entity.id);
+    const next = current.includes(taskId)
+      ? current.filter((id) => id !== taskId)
+      : [...current, taskId];
+    try {
+      await settingSet("today_focus_ids", next);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  };
+
+  const renderTaskRow = (item: AvailableTaskItem) => {
+    const isFocused = summary?.focus_tasks.some((f) => f.entity.id === item.entity.id) ?? false;
+    const isSelected = selectedEntityId === item.entity.id;
+
+    return (
+      <li
+        key={item.entity.id}
+        className={`entity-row ${isSelected ? "is-selected" : ""}`}
+        data-testid={`today-task-${item.entity.id}`}
+      >
+        <div className="entity-row-main">
+          <button
+            type="button"
+            className="entity-title-btn"
+            onClick={() => setSelectedEntityId(item.entity.id)}
+          >
+            {item.entity.title}
+          </button>
+          <div className="entity-meta-row">
+            <span className={`status-badge state-${item.availability.state}`}>
+              {item.availability.state}
+            </span>
+            <span className="workspace-meta">status: {item.entity.status}</span>
+            {item.entity.priority !== null && (
+              <span className="workspace-meta">P{item.entity.priority}</span>
+            )}
+            {item.task_details.due_date && (
+              <span className="workspace-meta">due {item.task_details.due_date}</span>
+            )}
+            {item.availability.waiting_overdue && (
+              <span className="status-badge state-waiting">review overdue</span>
+            )}
+          </div>
+          {item.availability.reasons.length > 0 && (
+            <div className="entity-reasons">
+              {item.availability.reasons.join(" · ")}
+            </div>
+          )}
+        </div>
+
+        <div className="entity-row-actions">
+          {item.availability.state === "ready" && item.entity.status !== "in_progress" && (
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => handleTransition(item, "in_progress")}
+            >
+              Start
+            </button>
+          )}
+          {item.entity.status !== "done" && (
+            <button
+              type="button"
+              className="graph-btn graph-btn-accent"
+              onClick={() => handleTransition(item, "done")}
+            >
+              Done
+            </button>
+          )}
+          {item.entity.status === "done" && (
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => handleTransition(item, "todo")}
+            >
+              Reopen
+            </button>
+          )}
+          <button
+            type="button"
+            className="graph-btn"
+            onClick={() => toggleFocus(item.entity.id)}
+            aria-pressed={isFocused}
+          >
+            {isFocused ? "Unfocus" : "Focus"}
+          </button>
+          <button
+            type="button"
+            className="graph-btn"
+            onClick={() =>
+              pushFocusGraph(item.entity.id, item.entity.title, { x: 0, y: 0, zoom: 1 })
+            }
+          >
+            Graph
+          </button>
+        </div>
+      </li>
+    );
+  };
+
+  if (!summary) {
+    return <div className="workspace-meta">{errorMsg ?? "Loading Today..."}</div>;
+  }
+
+  const filterTabs: Array<{ id: TodayFilter; label: string; count: number }> = [
+    { id: "overview", label: "Overview", count: summary.ready_tasks.length },
+    { id: "ready", label: "Ready", count: summary.ready_tasks.length },
+    { id: "overdue", label: "Overdue", count: summary.overdue_tasks.length },
+    { id: "waiting", label: "Waiting", count: summary.waiting_tasks.length },
+    { id: "blocked", label: "Blocked", count: summary.blocked_tasks.length },
+    { id: "scheduled", label: "Scheduled", count: summary.scheduled_tasks.length },
+    { id: "done", label: "Done", count: summary.done_recent.length },
+  ];
+
+  return (
+    <div className="view-stack">
+      <div className="view-toolbar">
+        <div className="filter-tabs" role="tablist" aria-label="Today task filter">
+          {filterTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={filter === tab.id}
+              className={`filter-tab ${filter === tab.id ? "is-active" : ""}`}
+              onClick={() => setFilter(tab.id)}
+            >
+              {tab.label} ({tab.count})
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="graph-btn graph-btn-accent"
+          onClick={() => setQuickCaptureOpen(true)}
+        >
+          + Quick Capture (Ctrl+N)
+        </button>
+      </div>
+
+      {errorMsg && (
+        <p className="error-text" role="alert">
+          {errorMsg}
+        </p>
+      )}
+      {warningMsg && (
+        <div className="inspector-warning" role="status">
+          {warningMsg}
+        </div>
+      )}
+
+      {(filter === "overview" || filter === "ready") && (
+        <>
+          {filter === "overview" && (
+            <section className="view-section" aria-label="Selected Focus">
+              <h2 className="view-section-title">
+                Selected Focus ({summary.focus_tasks.length})
+              </h2>
+              {summary.focus_tasks.length === 0 ? (
+                <p className="workspace-meta">
+                  No tasks pinned to today&apos;s focus. Use &quot;Focus&quot; on any task below.
+                </p>
+              ) : (
+                <ul className="entity-list">{summary.focus_tasks.map(renderTaskRow)}</ul>
+              )}
+            </section>
+          )}
+
+          <section className="view-section" aria-label="Ready Tasks">
+            <h2 className="view-section-title">
+              Ready Actions ({summary.ready_tasks.length})
+            </h2>
+            {summary.ready_tasks.length === 0 ? (
+              <p className="workspace-meta">No ready tasks right now.</p>
+            ) : (
+              <ul className="entity-list">{summary.ready_tasks.map(renderTaskRow)}</ul>
+            )}
+          </section>
+        </>
+      )}
+
+      {(filter === "overview" || filter === "overdue") && summary.overdue_tasks.length > 0 && (
+        <section className="view-section" aria-label="Overdue Tasks">
+          <h2 className="view-section-title">
+            Overdue ({summary.overdue_tasks.length})
+          </h2>
+          <ul className="entity-list">{summary.overdue_tasks.map(renderTaskRow)}</ul>
+        </section>
+      )}
+
+      {filter === "overview" && summary.upcoming_deadlines.length > 0 && (
+        <section className="view-section" aria-label="Upcoming Deadlines">
+          <h2 className="view-section-title">
+            Upcoming Deadlines (7d) ({summary.upcoming_deadlines.length})
+          </h2>
+          <ul className="entity-list">{summary.upcoming_deadlines.map(renderTaskRow)}</ul>
+        </section>
+      )}
+
+      {(filter === "overview" || filter === "waiting") && (
+        <section className="view-section" aria-label="Waiting Tasks">
+          <h2 className="view-section-title">
+            Waiting ({summary.waiting_tasks.length})
+          </h2>
+          {summary.waiting_tasks.length === 0 ? (
+            <p className="workspace-meta">Nothing waiting on external responses.</p>
+          ) : (
+            <ul className="entity-list">{summary.waiting_tasks.map(renderTaskRow)}</ul>
+          )}
+        </section>
+      )}
+
+      {(filter === "overview" || filter === "blocked") && (
+        <section className="view-section" aria-label="Blocked Tasks">
+          <h2 className="view-section-title">
+            Blocked ({summary.blocked_tasks.length})
+          </h2>
+          {summary.blocked_tasks.length === 0 ? (
+            <p className="workspace-meta">No blocked tasks.</p>
+          ) : (
+            <ul className="entity-list">{summary.blocked_tasks.map(renderTaskRow)}</ul>
+          )}
+        </section>
+      )}
+
+      {filter === "scheduled" && (
+        <section className="view-section" aria-label="Scheduled Tasks">
+          <h2 className="view-section-title">
+            Scheduled ({summary.scheduled_tasks.length})
+          </h2>
+          {summary.scheduled_tasks.length === 0 ? (
+            <p className="workspace-meta">No future-scheduled tasks.</p>
+          ) : (
+            <ul className="entity-list">{summary.scheduled_tasks.map(renderTaskRow)}</ul>
+          )}
+        </section>
+      )}
+
+      {filter === "done" && (
+        <section className="view-section" aria-label="Completed Tasks">
+          <h2 className="view-section-title">
+            Recently Done ({summary.done_recent.length})
+          </h2>
+          {summary.done_recent.length === 0 ? (
+            <p className="workspace-meta">No completed tasks recorded.</p>
+          ) : (
+            <ul className="entity-list">{summary.done_recent.map(renderTaskRow)}</ul>
+          )}
+        </section>
+      )}
+
+      {filter === "overview" && summary.inbox_items.length > 0 && (
+        <section className="view-section" aria-label="Inbox Preview">
+          <div className="view-section-header">
+            <h2 className="view-section-title">
+              Inbox ({summary.inbox_items.length})
+            </h2>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => setActiveSection("inbox")}
+            >
+              Open Inbox
+            </button>
+          </div>
+          <ul className="entity-list">
+            {summary.inbox_items.slice(0, 5).map((item) => (
+              <li key={item.id} className="entity-row">
+                <div className="entity-row-main">
+                  <button
+                    type="button"
+                    className="entity-title-btn"
+                    onClick={() => setSelectedEntityId(item.id)}
+                  >
+                    [{item.type}] {item.title}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

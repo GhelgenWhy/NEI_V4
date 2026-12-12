@@ -3,15 +3,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::Utc;
-use nei_core::service::{backup, entity, graph, relation, task_engine, workspace};
+use nei_core::service::{backup, entity, graph, relation, settings, task_engine, today, workspace};
 use nei_core::{
     Actor, ApiError, AvailableTaskItem, CanvasPosition, CanvasPositionInput, CreateEntityInput,
     CreateRelationInput, CreateWorkspaceInput, DomainError, Entity, EntityFilter,
     EntityWithDetails, ErrorCode, GraphQueryInput, GraphQueryResult, JsonSnapshot,
-    ProjectNextAction, Relation, RelationFilter, TaskStatus, TaskTransitionResult,
-    UpdateEntityInput, UpdateWorkspaceInput, Vault, VaultInfo, Workspace, WorkspaceWithPositions,
+    ProjectNextAction, ProjectOverview, Relation, RelationFilter, TaskStatus, TaskTransitionResult,
+    TodaySummary, UpdateEntityInput, UpdateWorkspaceInput, Vault, VaultInfo, Workspace,
+    WorkspaceWithPositions,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::State;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -285,4 +287,40 @@ pub fn workspace_remove_position(
 #[tauri::command]
 pub fn demo_seed(state: State<'_, AppState>) -> Result<usize, ApiError> {
     state.with_vault(|v| workspace::seed_demo_data(v, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn today_summary(
+    state: State<'_, AppState>,
+    local_date: Option<String>,
+) -> Result<TodaySummary, ApiError> {
+    state.with_vault(|v| today::get_today_summary(v, Utc::now(), local_date.as_deref()))
+}
+
+#[tauri::command]
+pub fn projects_overview(state: State<'_, AppState>) -> Result<Vec<ProjectOverview>, ApiError> {
+    state.with_vault(|v| today::list_projects_overview(v, Utc::now()))
+}
+
+#[tauri::command]
+pub fn setting_get(state: State<'_, AppState>, key: String) -> Result<Option<Value>, ApiError> {
+    state.with_vault(|v| settings::get_setting(v, &key))
+}
+
+#[tauri::command]
+pub fn setting_set(
+    state: State<'_, AppState>,
+    key: String,
+    value: Value,
+) -> Result<Value, ApiError> {
+    state.with_vault(|v| settings::set_setting(v, &key, value, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_unarchive(
+    state: State<'_, AppState>,
+    id: String,
+    expected_revision: i64,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::unarchive_entity(v, &id, expected_revision, &Actor::user()))
 }

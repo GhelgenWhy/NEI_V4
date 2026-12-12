@@ -5,6 +5,7 @@ import { MainWorkspace } from "./components/MainWorkspace";
 import { Inspector } from "./components/Inspector";
 import { CommandPalette } from "./components/CommandPalette";
 import { VaultModal } from "./components/VaultModal";
+import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { getVaultStatus } from "./api/tauri";
 import { useUiStore } from "./state/uiStore";
 
@@ -28,6 +29,7 @@ export function App() {
   const setLeftWidth = useUiStore((s) => s.setLeftWidth);
   const setRightWidth = useUiStore((s) => s.setRightWidth);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
   const setVaultInfo = useUiStore((s) => s.setVaultInfo);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
@@ -56,9 +58,10 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         const state = useUiStore.getState();
-        if (state.commandPaletteOpen || state.vaultModalOpen) {
+        if (state.commandPaletteOpen || state.vaultModalOpen || state.quickCaptureOpen) {
           setCommandPaletteOpen(false);
           setVaultModalOpen(false);
+          setQuickCaptureOpen(false);
         } else if (state.selectedEntityId) {
           setSelectedEntityId(null);
         }
@@ -72,12 +75,15 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setQuickCaptureOpen(true);
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, setVaultModalOpen, setSelectedEntityId]);
+  }, [setCommandPaletteOpen, setQuickCaptureOpen, setVaultModalOpen, setSelectedEntityId]);
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
@@ -141,6 +147,7 @@ export function App() {
       </div>
 
       <CommandPalette />
+      <QuickCaptureModal />
       <VaultModal />
     </div>
   );

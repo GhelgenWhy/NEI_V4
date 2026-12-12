@@ -1,0 +1,286 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "../../App";
+import { useUiStore } from "../../state/uiStore";
+import * as tauriApi from "../../api/tauri";
+
+vi.mock("../../api/tauri", async () => {
+  const actual = await vi.importActual<typeof import("../../api/tauri")>("../../api/tauri");
+  return {
+    ...actual,
+    getVaultStatus: vi.fn(),
+    todaySummary: vi.fn(),
+    projectsOverview: vi.fn(),
+    entityList: vi.fn(),
+    entityCreate: vi.fn(),
+    entityUnarchive: vi.fn(),
+    taskTransition: vi.fn(),
+    settingSet: vi.fn(),
+    relationCreate: vi.fn(),
+  };
+});
+
+const mocked = vi.mocked(tauriApi);
+
+const readyTask: tauriApi.AvailableTaskItem = {
+  entity: {
+    id: "t-ready",
+    type: "task",
+    title: "Address feedback",
+    description: "",
+    status: "todo",
+    priority: 1,
+    properties_json: {},
+    created_at: "2026-12-12T00:00:00Z",
+    updated_at: "2026-12-12T00:00:00Z",
+    archived_at: null,
+    revision: 1,
+  },
+  task_details: {
+    entity_id: "t-ready",
+    due_date: null,
+    due_at: null,
+    scheduled_at: null,
+    estimate_min: null,
+    waiting_reason: null,
+    waiting_until: null,
+    completed_at: null,
+  },
+  availability: {
+    state: "ready",
+    reasons: [],
+    waiting_overdue: false,
+  },
+};
+
+const waitingTask: tauriApi.AvailableTaskItem = {
+  entity: {
+    id: "t-wait",
+    type: "task",
+    title: "Wait for signature",
+    description: "",
+    status: "waiting",
+    priority: 2,
+    properties_json: {},
+    created_at: "2026-12-12T00:01:00Z",
+    updated_at: "2026-12-12T00:01:00Z",
+    archived_at: null,
+    revision: 1,
+  },
+  task_details: {
+    entity_id: "t-wait",
+    due_date: null,
+    due_at: null,
+    scheduled_at: null,
+    estimate_min: null,
+    waiting_reason: "Dean office review",
+    waiting_until: "2026-12-10T00:00:00Z",
+    completed_at: null,
+  },
+  availability: {
+    state: "waiting",
+    reasons: ["Waiting: Dean office review"],
+    waiting_overdue: true,
+  },
+};
+
+const blockedTask: tauriApi.AvailableTaskItem = {
+  entity: {
+    id: "t-blocked",
+    type: "task",
+    title: "Submit documents",
+    description: "",
+    status: "todo",
+    priority: 2,
+    properties_json: {},
+    created_at: "2026-12-12T00:02:00Z",
+    updated_at: "2026-12-12T00:02:00Z",
+    archived_at: null,
+    revision: 1,
+  },
+  task_details: {
+    entity_id: "t-blocked",
+    due_date: null,
+    due_at: null,
+    scheduled_at: null,
+    estimate_min: null,
+    waiting_reason: null,
+    waiting_until: null,
+    completed_at: null,
+  },
+  availability: {
+    state: "blocked",
+    reasons: ["Waiting on prerequisite 'Address feedback' (todo)"],
+    waiting_overdue: false,
+  },
+};
+
+describe("Stage 3 Execution Views", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    useUiStore.setState({
+      activeSection: "today",
+      theme: "dark",
+      leftOpen: true,
+      leftWidth: 220,
+      rightOpen: true,
+      rightWidth: 320,
+      commandPaletteOpen: false,
+      quickCaptureOpen: false,
+      vaultModalOpen: false,
+      vaultInfo: {
+        path: "D:\\TestVault",
+        db_path: "D:\\TestVault\\nei.db",
+        schema_version: 1,
+        db_revision: 5,
+      },
+      vaultError: null,
+      selectedEntityId: null,
+      activeWorkspaceId: "default-global",
+      focusRootId: null,
+      focusLabel: null,
+      graphNavStack: [],
+      pendingRestoreViewport: null,
+      dataVersion: 0,
+    });
+
+    mocked.getVaultStatus.mockResolvedValue({
+      path: "D:\\TestVault",
+      db_path: "D:\\TestVault\\nei.db",
+      schema_version: 1,
+      db_revision: 5,
+    });
+    mocked.todaySummary.mockResolvedValue({
+      focus_tasks: [],
+      ready_tasks: [readyTask],
+      overdue_tasks: [],
+      upcoming_deadlines: [],
+      waiting_tasks: [waitingTask],
+      blocked_tasks: [blockedTask],
+      scheduled_tasks: [],
+      done_recent: [],
+      inbox_items: [],
+    });
+    mocked.taskTransition.mockResolvedValue({
+      entity: { ...readyTask.entity, status: "done", revision: 2, task_details: readyTask.task_details },
+      availability: { state: "done", reasons: [], waiting_overdue: false },
+      warnings: [],
+    });
+    mocked.projectsOverview.mockResolvedValue([
+      {
+        project: {
+          id: "proj-1",
+          type: "project",
+          title: "Internship paperwork",
+          description: "",
+          status: "active",
+          priority: 1,
+          properties_json: {},
+          created_at: "2026-12-12T00:00:00Z",
+          updated_at: "2026-12-12T00:00:00Z",
+          archived_at: null,
+          revision: 1,
+        },
+        next_action: {
+          project_id: "proj-1",
+          task: { ...readyTask.entity, task_details: readyTask.task_details },
+          reason: "Selected from ready tasks by priority P1",
+          task_counts: { total: 3, done: 1, ready: 1, blocked: 1, waiting: 0 },
+        },
+      },
+    ]);
+    mocked.entityList.mockResolvedValue([
+      {
+        id: "arch-1",
+        type: "note",
+        title: "Old archived note",
+        description: "",
+        status: "active",
+        priority: null,
+        properties_json: {},
+        created_at: "2026-12-12T00:00:00Z",
+        updated_at: "2026-12-12T00:00:00Z",
+        archived_at: "2026-12-12T01:00:00Z",
+        revision: 2,
+      },
+    ]);
+    mocked.entityUnarchive.mockResolvedValue({
+      id: "arch-1",
+      type: "note",
+      title: "Old archived note",
+      description: "",
+      status: "active",
+      priority: null,
+      properties_json: {},
+      created_at: "2026-12-12T00:00:00Z",
+      updated_at: "2026-12-12T02:00:00Z",
+      archived_at: null,
+      revision: 3,
+      task_details: null,
+    });
+    mocked.entityCreate.mockResolvedValue({
+      id: "new-1",
+      type: "task",
+      title: "Captured task",
+      description: "",
+      status: "inbox",
+      priority: null,
+      properties_json: {},
+      created_at: "2026-12-12T03:00:00Z",
+      updated_at: "2026-12-12T03:00:00Z",
+      archived_at: null,
+      revision: 1,
+      task_details: null,
+    });
+  });
+
+  it("separates ready, waiting, and blocked tasks in Today and completes ready task", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const readyRegion = await screen.findByRole("region", { name: "Ready Tasks" });
+    expect(readyRegion).toHaveTextContent("Address feedback");
+    expect(readyRegion).not.toHaveTextContent("Wait for signature");
+
+    const waitingRegion = screen.getByRole("region", { name: "Waiting Tasks" });
+    expect(waitingRegion).toHaveTextContent("Wait for signature");
+    expect(waitingRegion).toHaveTextContent("review overdue");
+
+    const blockedRegion = screen.getByRole("region", { name: "Blocked Tasks" });
+    expect(blockedRegion).toHaveTextContent("Submit documents");
+    expect(blockedRegion).toHaveTextContent("Waiting on prerequisite");
+
+    await user.click(within(readyRegion).getByRole("button", { name: "Done" }));
+    await waitFor(() => {
+      expect(mocked.taskTransition).toHaveBeenCalledWith("t-ready", "done", 1);
+    });
+  });
+
+  it("renders Projects overview, Archive restore, and Quick Capture on Ctrl+N", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /Projects/i }));
+    expect(await screen.findByText("Internship paperwork")).toBeInTheDocument();
+    expect(screen.getByText(/1\/3 done/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Archive/i }));
+    expect(await screen.findByText(/Old archived note/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => {
+      expect(mocked.entityUnarchive).toHaveBeenCalledWith("arch-1", 2);
+    });
+
+    await user.keyboard("{Control>}n{/Control}");
+    expect(await screen.findByRole("dialog", { name: "Quick capture" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Title"), "Captured task");
+    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await waitFor(() => {
+      expect(mocked.entityCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "task", title: "Captured task" }),
+      );
+    });
+  });
+});

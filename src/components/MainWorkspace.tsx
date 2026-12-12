@@ -1,5 +1,9 @@
 import { NAV_ITEMS, useUiStore } from "../state/uiStore";
 import { GraphWorkspace } from "./graph/GraphWorkspace";
+import { TodayView } from "./views/TodayView";
+import { ProjectsView } from "./views/ProjectsView";
+import { InboxView } from "./views/InboxView";
+import { ArchiveView } from "./views/ArchiveView";
 
 export function MainWorkspace() {
   const activeSection = useUiStore((s) => s.activeSection);
@@ -30,31 +34,39 @@ export function MainWorkspace() {
         </span>
       </div>
 
-      <section className="empty-state" aria-label="Empty workspace guidance">
-        <h2>{current.label}</h2>
-        <p>{current.description}</p>
-        {vaultInfo ? (
+      {!vaultInfo ? (
+        <section className="empty-state" aria-label="Empty workspace guidance">
+          <h2>{current.label}</h2>
+          <p>{current.description}</p>
           <p>
-            Connected to <code>{vaultInfo.db_path}</code>. Switch to <strong>Graph</strong> in
-            the sidebar to organize areas, projects, tasks, and relations on the infinite canvas.
-            Execution views (Today, Projects, Inbox) arrive in Stage 3.
+            Open an existing NEI vault folder or create a new local SQLite vault to store
+            entities, relations, and tasks offline.
           </p>
-        ) : (
-          <div>
-            <p>
-              Open an existing NEI vault folder or create a new local SQLite vault to store
-              entities, relations, and tasks offline.
-            </p>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => setVaultModalOpen(true)}
-            >
-              Open / Create Vault
-            </button>
-          </div>
-        )}
-      </section>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => setVaultModalOpen(true)}
+          >
+            Open / Create Vault
+          </button>
+        </section>
+      ) : activeSection === "today" ? (
+        <TodayView />
+      ) : activeSection === "projects" ? (
+        <ProjectsView />
+      ) : activeSection === "inbox" ? (
+        <InboxView />
+      ) : activeSection === "archive" ? (
+        <ArchiveView />
+      ) : (
+        <section className="empty-state" aria-label="Empty workspace guidance">
+          <h2>{current.label}</h2>
+          <p>{current.description}</p>
+          <p>
+            Connected to <code>{vaultInfo.db_path}</code>. {current.label} view arrives in Stage 4 / Stage 6.
+          </p>
+        </section>
+      )}
     </main>
   );
 }

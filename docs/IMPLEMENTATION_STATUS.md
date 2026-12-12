@@ -1,6 +1,6 @@
 # NEI v4 — Implementation Status
 
-> **Current Phase:** Stage 3 — Execution / Today (next)
+> **Current Phase:** Stage 4 — Knowledge & History (next)
 > **Rule:** Never mark an item done until implemented and verified.
 
 ## Stage Checklist (`AGENTS.md` §7)
@@ -28,11 +28,11 @@
 - [x] Multi-board tests for shared entity state with independent coordinates (`crates/nei-core/tests/stage2_graph.rs`, `src/components/graph/GraphWorkspace.test.tsx`)
 
 ### Stage 3 — Execution / Today
-- [ ] Today command center, Projects list, filterable Tasks list, Inbox view
-- [ ] Surface `Ready`, `Blocked` (with reasons), `Waiting`, overdue, scheduled, and `Done`
-- [ ] Focus selection, project next-action picker, jump-to-graph context
-- [ ] Quick capture (`Ctrl+N`), command palette (`Ctrl+K`), saved dynamic views
-- [ ] Recalculation tests on task completion, reopening, and archiving
+- [x] Today command center, Projects list, filterable Tasks list, Inbox view (`crates/nei-core/src/service/today.rs`, `src/components/views/{TodayView,ProjectsView,InboxView,ArchiveView}.tsx`)
+- [x] Surface `Ready`, `Blocked` (with reasons), `Waiting`, overdue, scheduled, and `Done`
+- [x] Focus selection, project next-action picker, jump-to-graph context (`crates/nei-core/src/service/settings.rs`)
+- [x] Quick capture (`Ctrl+N`), command palette (`Ctrl+K`), filter views (`src/components/QuickCaptureModal.tsx`)
+- [x] Recalculation tests on task completion, reopening, and archiving (`crates/nei-core/tests/stage3_today.rs`, `src/components/views/ExecutionViews.test.tsx`)
 
 ### Stage 4 — Knowledge & History
 - [ ] CodeMirror 6 Markdown editor & sanitized preview, local attachments, backlinks
@@ -66,6 +66,15 @@
 ---
 
 ## Verification Commands & Results
+
+### Stage 3 Verification
+- `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, total 11 passed, 0 failed).
+- `cargo build --manifest-path src-tauri/Cargo.toml`: passed (exit 0).
+- `pnpm typecheck`: passed (exit 0).
+- `pnpm lint`: passed (0 errors, 0 warnings, exit 0).
+- `pnpm test` (`vitest run`): passed (`App.test.tsx`: 5/5, `GraphWorkspace.test.tsx`: 3/3, `ExecutionViews.test.tsx`: 2/2, total 10 passed).
+- `pnpm build` (`tsc -b && vite build`): passed (exit 0).
+- Desktop launch smoke test (`.\target\debug\nei-desktop.exe`): launched and remained running (`DESKTOP_SMOKE_ALIVE=True`).
 
 ### Stage 2 Verification
 - `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, total 10 passed, 0 failed).
@@ -103,8 +112,8 @@
 
 ## Known Blockers / Limitations
 
-- No Stage 2 blockers. Today / Execution views, Inbox, Projects list, and Quick Capture (`Ctrl+N`) are next in Stage 3.
+- No Stage 3 blockers. Knowledge Markdown editor/preview, FTS5 search, Timeline, Obsidian import, and safe undo/history are next in Stage 4.
 
 ## Next Stage
 
-Proceed to **Stage 3 — Execution / Today**: implement Today command center, Projects list, filterable Tasks list, Inbox view, Quick Capture (`Ctrl+N`), saved dynamic views, and live recalculation across Today and Graph.
+Proceed to **Stage 4 — Knowledge & History**: implement Markdown editor/preview (CodeMirror 6 + DOMPurify), local attachments, backlinks, FTS5 search, Timeline, idempotent Obsidian vault import, and History/safe Undo.

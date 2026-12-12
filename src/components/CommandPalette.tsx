@@ -5,6 +5,7 @@ export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setActiveSection = useUiStore((s) => s.setActiveSection);
+  const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
   const toggleLeft = useUiStore((s) => s.toggleLeft);
   const toggleRight = useUiStore((s) => s.toggleRight);
@@ -31,6 +32,15 @@ export function CommandPalette() {
     }));
 
     const uiActions = [
+      {
+        id: "quick-capture",
+        label: "Quick Capture (Ctrl+N)",
+        hint: "Action",
+        run: () => {
+          setOpen(false);
+          setQuickCaptureOpen(true);
+        },
+      },
       {
         id: "toggle-theme",
         label: "Toggle Dark / Light Theme",
@@ -68,7 +78,7 @@ export function CommandPalette() {
         a.label.toLowerCase().includes(trimmed) ||
         a.hint.toLowerCase().includes(trimmed),
     );
-  }, [query, setActiveSection, setOpen, toggleTheme, toggleLeft, toggleRight]);
+  }, [query, setActiveSection, setOpen, setQuickCaptureOpen, toggleTheme, toggleLeft, toggleRight]);
 
   if (!open) {
     return null;

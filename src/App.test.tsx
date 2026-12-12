@@ -15,6 +15,7 @@ describe("NEI v4 Desktop Shell", () => {
       rightOpen: true,
       rightWidth: 320,
       commandPaletteOpen: false,
+      quickCaptureOpen: false,
       vaultModalOpen: false,
       vaultInfo: null,
       vaultError: null,

@@ -290,7 +290,7 @@ pub fn transition_task(
     })
 }
 
-fn effective_deadline_sort_key(td: Option<&TaskDetails>) -> Option<i64> {
+pub(crate) fn effective_deadline_sort_key(td: Option<&TaskDetails>) -> Option<i64> {
     let td = td?;
     if let Some(ref due_at) = td.due_at {
         if let Ok(dt) = DateTime::parse_from_rfc3339(due_at) {
