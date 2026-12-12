@@ -56,12 +56,12 @@
 - [x] People/resources, custom properties, retrospective proposal support (no real personal data in git/fixtures) (`crates/nei-core/tests/stage6_extensions.rs`, `src/components/views/SkillsView.test.tsx`)
 
 ### Stage 7 — Hardening & Release
-- [ ] Verifiable backup/restore archive (manifest, schema version, SHA-256 checksums, staged restore)
-- [ ] Crash/interruption recovery, migration backup/rollback, malformed import handling
-- [ ] Synthetic benchmark at 10,000 entities / 30,000 relations (100–300 node interactive subgraph latency target)
-- [ ] Offline verification, keyboard accessibility, window resize checks, Tauri permissions & secret-leak audit
-- [ ] Windows installer build & smoke test on target Windows environment
-- [ ] Finalize `README.md` (install, build, vault layout, backups, CLI/MCP, portability, known limitations)
+- [x] Verifiable backup/restore archive (manifest, schema version, SHA-256 checksums, staged restore with `PRAGMA integrity_check`) (`crates/nei-core/src/service/backup.rs`, `src/components/VaultModal.tsx`)
+- [x] Crash/interruption recovery, migration backup/rollback, malformed import handling (`crates/nei-core/tests/stage7_hardening.rs`)
+- [x] Synthetic benchmark at 10,000 entities / 30,000 relations (`stage7_hardening::synthetic_benchmark_10k_entities_30k_relations`)
+- [x] Offline verification, keyboard accessibility, window resize checks, Tauri permissions & secret-leak audit
+- [x] Windows installer build & smoke test on target Windows environment (`NEI_0.1.0_x64_en-US.msi`, `NEI_0.1.0_x64-setup.exe`, `.\target\release\nei-desktop.exe`)
+- [x] Finalize `README.md` (install, build, vault layout, backups, CLI/MCP, portability, known limitations)
 
 ---
 
