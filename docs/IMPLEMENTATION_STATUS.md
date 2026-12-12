@@ -1,6 +1,6 @@
 # NEI v4 — Implementation Status
 
-> **Current Phase:** Stage 2 — Full Graph Workspace (next)
+> **Current Phase:** Stage 3 — Execution / Today (next)
 > **Rule:** Never mark an item done until implemented and verified.
 
 ## Stage Checklist (`AGENTS.md` §7)
@@ -20,12 +20,12 @@
 - [x] Unit/integration tests for validation, persistence, cycle rejection, revision conflicts, and rollback (`crates/nei-core/tests/stage1_core.rs`)
 
 ### Stage 2 — Full Graph Workspace
-- [ ] Connect `@xyflow/react` to real `graph.query` data
-- [ ] Global graph, Focus graph, manual boards, persistent `canvas_positions` & `viewport_json`
-- [ ] Node/edge creation, drag, zoom, multiselect, filters, breadcrumb/Back navigation
-- [ ] Inspector editing (title, description, valid type transitions, status, deadlines, relations, priority)
-- [ ] Explicit ELK.js auto-layout with undo and pinned position preservation
-- [ ] Multi-board tests for shared entity state with independent coordinates
+- [x] Connect `@xyflow/react` to real `graph.query` data (`crates/nei-core/src/service/graph.rs`, `src/components/graph/GraphWorkspace.tsx`)
+- [x] Global graph, Focus graph, manual boards, persistent `canvas_positions` & `viewport_json` (`crates/nei-core/src/service/workspace.rs`)
+- [x] Node/edge creation, drag, zoom, multiselect, filters, breadcrumb/Back navigation
+- [x] Inspector editing (title, description, valid type transitions, status, deadlines, relations, priority) (`src/components/Inspector.tsx`)
+- [x] Explicit ELK.js auto-layout with undo and pinned position preservation (`src/components/graph/layoutElk.ts`)
+- [x] Multi-board tests for shared entity state with independent coordinates (`crates/nei-core/tests/stage2_graph.rs`, `src/components/graph/GraphWorkspace.test.tsx`)
 
 ### Stage 3 — Execution / Today
 - [ ] Today command center, Projects list, filterable Tasks list, Inbox view
@@ -67,6 +67,15 @@
 
 ## Verification Commands & Results
 
+### Stage 2 Verification
+- `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, total 10 passed, 0 failed).
+- `cargo build --manifest-path src-tauri/Cargo.toml`: passed (exit 0).
+- `pnpm typecheck`: passed (exit 0).
+- `pnpm lint`: passed (0 errors, 0 warnings, exit 0).
+- `pnpm test` (`vitest run`): passed (`src/App.test.tsx`: 5/5, `src/components/graph/GraphWorkspace.test.tsx`: 3/3, total 8 passed).
+- `pnpm build` (`tsc -b && vite build`): passed (exit 0).
+- Desktop launch smoke test (`.\target\debug\nei-desktop.exe`): launched and remained running (`DESKTOP_SMOKE_ALIVE=True`).
+
 ### Stage 1 Verification
 - `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core` integration: 6/6, total 8 passed, 0 failed).
 - `cargo build --manifest-path src-tauri/Cargo.toml`: passed (exit 0).
@@ -94,8 +103,8 @@
 
 ## Known Blockers / Limitations
 
-- No Stage 1 blockers. Graph canvas (`@xyflow/react`), ELK layout, and live Inspector entity editing are next in Stage 2.
+- No Stage 2 blockers. Today / Execution views, Inbox, Projects list, and Quick Capture (`Ctrl+N`) are next in Stage 3.
 
 ## Next Stage
 
-Proceed to **Stage 2 — Full Graph Workspace**: implement `graph.query`, workspace/canvas position persistence, React Flow canvas, Focus graph navigation, live Inspector editing, and ELK.js auto-layout.
+Proceed to **Stage 3 — Execution / Today**: implement Today command center, Projects list, filterable Tasks list, Inbox view, Quick Capture (`Ctrl+N`), saved dynamic views, and live recalculation across Today and Graph.

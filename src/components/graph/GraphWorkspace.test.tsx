@@ -1,0 +1,262 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "../../App";
+import { useUiStore } from "../../state/uiStore";
+import * as tauriApi from "../../api/tauri";
+
+vi.mock("../../api/tauri", async () => {
+  const actual = await vi.importActual<typeof import("../../api/tauri")>("../../api/tauri");
+  return {
+    ...actual,
+    getVaultStatus: vi.fn(),
+    workspaceList: vi.fn(),
+    workspaceGet: vi.fn(),
+    workspaceSavePositions: vi.fn(),
+    workspaceUpdate: vi.fn(),
+    graphQuery: vi.fn(),
+    entityGet: vi.fn(),
+    entityList: vi.fn(),
+    entityUpdate: vi.fn(),
+    relationList: vi.fn(),
+    projectNextAction: vi.fn(),
+    demoSeed: vi.fn(),
+  };
+});
+
+const mocked = vi.mocked(tauriApi);
+
+const sampleProject: tauriApi.Entity = {
+  id: "proj-1",
+  type: "project",
+  title: "Internship paperwork",
+  description: "Finish documents",
+  status: "active",
+  priority: 1,
+  properties_json: {},
+  created_at: "2026-12-12T00:00:00Z",
+  updated_at: "2026-12-12T00:00:00Z",
+  archived_at: null,
+  revision: 1,
+};
+
+const sampleTask: tauriApi.Entity = {
+  id: "task-1",
+  type: "task",
+  title: "Address feedback",
+  description: "",
+  status: "todo",
+  priority: 1,
+  properties_json: {},
+  created_at: "2026-12-12T00:01:00Z",
+  updated_at: "2026-12-12T00:01:00Z",
+  archived_at: null,
+  revision: 1,
+};
+
+describe("GraphWorkspace and Live Inspector", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    useUiStore.setState({
+      activeSection: "graph",
+      theme: "dark",
+      leftOpen: true,
+      leftWidth: 220,
+      rightOpen: true,
+      rightWidth: 320,
+      commandPaletteOpen: false,
+      vaultModalOpen: false,
+      vaultInfo: {
+        path: "D:\\TestVault",
+        db_path: "D:\\TestVault\\nei.db",
+        schema_version: 1,
+        db_revision: 3,
+      },
+      vaultError: null,
+      selectedEntityId: null,
+      activeWorkspaceId: "default-global",
+      focusRootId: null,
+      focusLabel: null,
+      graphNavStack: [],
+      pendingRestoreViewport: null,
+      dataVersion: 0,
+    });
+
+    mocked.getVaultStatus.mockResolvedValue({
+      path: "D:\\TestVault",
+      db_path: "D:\\TestVault\\nei.db",
+      schema_version: 1,
+      db_revision: 3,
+    });
+    mocked.workspaceList.mockResolvedValue([
+      {
+        id: "default-global",
+        name: "Global Graph",
+        mode: "global",
+        root_entity_id: null,
+        query_json: {},
+        viewport_json: { x: 0, y: 0, zoom: 1 },
+      },
+    ]);
+    mocked.workspaceGet.mockResolvedValue({
+      workspace: {
+        id: "default-global",
+        name: "Global Graph",
+        mode: "global",
+        root_entity_id: null,
+        query_json: {},
+        viewport_json: { x: 0, y: 0, zoom: 1 },
+      },
+      positions: [
+        {
+          workspace_id: "default-global",
+          entity_id: "proj-1",
+          x: 120,
+          y: 140,
+          width: null,
+          height: null,
+          pinned: true,
+        },
+      ],
+    });
+    mocked.graphQuery.mockResolvedValue({
+      nodes: [
+        {
+          entity: sampleProject,
+          open_task_count: 1,
+          availability: null,
+        },
+        {
+          entity: sampleTask,
+          open_task_count: 0,
+          availability: {
+            state: "ready",
+            reasons: [],
+            waiting_overdue: false,
+          },
+        },
+      ],
+      edges: [
+        {
+          id: "rel-1",
+          source_id: "proj-1",
+          target_id: "task-1",
+          type: "contains",
+          properties_json: {},
+          created_at: "2026-12-12T00:02:00Z",
+        },
+      ],
+      truncated: false,
+    });
+    mocked.entityGet.mockResolvedValue({
+      ...sampleProject,
+      task_details: null,
+    });
+    mocked.relationList.mockResolvedValue([
+      {
+        id: "rel-1",
+        source_id: "proj-1",
+        target_id: "task-1",
+        type: "contains",
+        properties_json: {},
+        created_at: "2026-12-12T00:02:00Z",
+      },
+    ]);
+    mocked.entityList.mockResolvedValue([sampleProject, sampleTask]);
+    mocked.projectNextAction.mockResolvedValue({
+      project_id: "proj-1",
+      task: { ...sampleTask, task_details: null },
+      reason: "Selected from ready tasks by priority P1",
+      task_counts: { total: 1, done: 0, ready: 1, blocked: 0, waiting: 0 },
+    });
+    mocked.entityUpdate.mockResolvedValue({
+      ...sampleProject,
+      title: "Updated Paperwork",
+      revision: 2,
+      task_details: null,
+    });
+    mocked.workspaceSavePositions.mockResolvedValue([]);
+    mocked.workspaceUpdate.mockResolvedValue({
+      id: "default-global",
+      name: "Global Graph",
+      mode: "global",
+      root_entity_id: null,
+      query_json: {},
+      viewport_json: { x: 0, y: 0, zoom: 1 },
+    });
+    mocked.demoSeed.mockResolvedValue(18);
+  });
+
+  it("renders graph nodes, opens live inspector on node click, and saves entity updates", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const nodeEl = await screen.findByTestId("graph-node-proj-1");
+    expect(nodeEl).toHaveTextContent("Internship paperwork");
+
+    fireEvent.click(nodeEl);
+
+    const titleInput = await screen.findByLabelText("Title");
+    expect(titleInput).toHaveValue("Internship paperwork");
+    expect(screen.getByText(/Address feedback — Selected from ready tasks by priority P1/)).toBeInTheDocument();
+
+    await user.clear(titleInput);
+    await user.type(titleInput, "Updated Paperwork");
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(mocked.entityUpdate).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ title: "Updated Paperwork" }),
+        1,
+      );
+    });
+  });
+
+  it("runs ELK auto-layout preserving pinned coordinates and supports undo layout", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByTestId("graph-node-proj-1");
+
+    await user.click(screen.getByRole("button", { name: "Auto Layout" }));
+
+    await waitFor(() => {
+      expect(mocked.workspaceSavePositions).toHaveBeenCalled();
+    });
+
+    const savedArgs = mocked.workspaceSavePositions.mock.calls[0];
+    expect(savedArgs[0]).toBe("default-global");
+    const pinnedPoint = savedArgs[1].find((p) => p.entity_id === "proj-1");
+    expect(pinnedPoint).toMatchObject({ entity_id: "proj-1", x: 120, y: 140, pinned: true });
+
+    const undoBtn = await screen.findByRole("button", { name: "Undo Layout" });
+    await user.click(undoBtn);
+
+    await waitFor(() => {
+      expect(mocked.workspaceSavePositions).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("allows opt-in demo graph loading when vault is empty", async () => {
+    mocked.graphQuery.mockResolvedValue({
+      nodes: [],
+      edges: [],
+      truncated: false,
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(() => {
+      expect(mocked.graphQuery).toHaveBeenCalled();
+    });
+    const loadDemoBtn = await screen.findByRole("button", { name: "Load Demo Graph" });
+    await user.click(loadDemoBtn);
+
+    await waitFor(() => {
+      expect(mocked.demoSeed).toHaveBeenCalledTimes(1);
+    });
+  });
+});

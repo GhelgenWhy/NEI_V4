@@ -1,5 +1,52 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export type EntityType =
+  | "area"
+  | "goal"
+  | "project"
+  | "task"
+  | "skill"
+  | "knowledge"
+  | "note"
+  | "resource"
+  | "event"
+  | "log"
+  | "decision"
+  | "person"
+  | "habit"
+  | "metric"
+  | "constraint";
+
+export type RelationType =
+  | "contains"
+  | "contributes_to"
+  | "depends_on"
+  | "relates_to"
+  | "requires"
+  | "uses"
+  | "evidence_for"
+  | "recorded_in"
+  | "decided_by"
+  | "constrained_by";
+
+export type TaskStatus =
+  | "inbox"
+  | "todo"
+  | "in_progress"
+  | "waiting"
+  | "done"
+  | "cancelled";
+
+export type TaskAvailabilityState =
+  | "ready"
+  | "blocked"
+  | "waiting"
+  | "scheduled_future"
+  | "done"
+  | "cancelled"
+  | "inbox"
+  | "archived";
+
 export interface VaultInfo {
   path: string;
   db_path: string;
@@ -10,6 +57,161 @@ export interface VaultInfo {
 export interface ApiError {
   code: string;
   message: string;
+}
+
+export interface Entity {
+  id: string;
+  type: EntityType;
+  title: string;
+  description: string;
+  status: string;
+  priority: number | null;
+  properties_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+  revision: number;
+}
+
+export interface TaskDetails {
+  entity_id: string;
+  due_date: string | null;
+  due_at: string | null;
+  scheduled_at: string | null;
+  estimate_min: number | null;
+  waiting_reason: string | null;
+  waiting_until: string | null;
+  completed_at: string | null;
+}
+
+export interface EntityWithDetails extends Entity {
+  task_details: TaskDetails | null;
+}
+
+export interface TaskAvailability {
+  state: TaskAvailabilityState;
+  reasons: string[];
+  waiting_overdue: boolean;
+}
+
+export interface Relation {
+  id: string;
+  source_id: string;
+  target_id: string;
+  type: RelationType;
+  properties_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface GraphNodeDto {
+  entity: Entity;
+  open_task_count: number;
+  availability: TaskAvailability | null;
+}
+
+export interface GraphQueryInput {
+  root_id?: string | null;
+  entity_ids?: string[] | null;
+  depth?: number | null;
+  entity_types?: EntityType[] | null;
+  relation_types?: RelationType[] | null;
+  include_archived?: boolean;
+  limit?: number | null;
+}
+
+export interface GraphQueryResult {
+  nodes: GraphNodeDto[];
+  edges: Relation[];
+  truncated: boolean;
+}
+
+export interface ViewportJson {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  mode: "global" | "focus" | "manual" | "dynamic";
+  root_entity_id: string | null;
+  query_json: Record<string, unknown>;
+  viewport_json: ViewportJson;
+}
+
+export interface CanvasPosition {
+  workspace_id: string;
+  entity_id: string;
+  x: number;
+  y: number;
+  width: number | null;
+  height: number | null;
+  pinned: boolean;
+}
+
+export interface CanvasPositionInput {
+  entity_id: string;
+  x: number;
+  y: number;
+  width?: number | null;
+  height?: number | null;
+  pinned?: boolean;
+}
+
+export interface WorkspaceWithPositions {
+  workspace: Workspace;
+  positions: CanvasPosition[];
+}
+
+export interface TransitionWarning {
+  entity_id: string;
+  title: string;
+  message: string;
+}
+
+export interface TaskTransitionResult {
+  entity: EntityWithDetails;
+  availability: TaskAvailability;
+  warnings: TransitionWarning[];
+}
+
+export interface ProjectNextAction {
+  project_id: string;
+  task: EntityWithDetails | null;
+  reason: string;
+  task_counts: {
+    total: number;
+    done: number;
+    ready: number;
+    blocked: number;
+    waiting: number;
+  };
+}
+
+export interface CreateEntityInput {
+  type: EntityType;
+  title: string;
+  description?: string;
+  status?: string;
+  priority?: number | null;
+  task_details?: {
+    due_date?: string | null;
+    waiting_reason?: string | null;
+  };
+}
+
+export interface UpdateEntityInput {
+  type?: EntityType;
+  title?: string;
+  description?: string;
+  status?: string;
+  priority?: number | null;
+  properties_json?: Record<string, unknown>;
+  task_details?: {
+    due_date?: string | null;
+    waiting_reason?: string | null;
+  };
 }
 
 export function isTauriRuntime(): boolean {
@@ -24,6 +226,12 @@ export function formatApiError(err: unknown): string {
   return String(err);
 }
 
+function requireTauri() {
+  if (!isTauriRuntime()) {
+    throw new Error("Vault persistence requires the Tauri desktop runtime.");
+  }
+}
+
 export async function getVaultStatus(): Promise<VaultInfo | null> {
   if (!isTauriRuntime()) {
     return null;
@@ -35,11 +243,157 @@ export async function openOrCreateVault(
   path: string,
   createIfMissing = true,
 ): Promise<VaultInfo> {
-  if (!isTauriRuntime()) {
-    throw new Error("Vault persistence requires the Tauri desktop runtime.");
-  }
+  requireTauri();
   return invoke<VaultInfo>("vault_open_or_create", {
     path,
     createIfMissing,
   });
+}
+
+export async function entityCreate(input: CreateEntityInput): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_create", { input });
+}
+
+export async function entityGet(id: string): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_get", { id });
+}
+
+export async function entityUpdate(
+  id: string,
+  patch: UpdateEntityInput,
+  expectedRevision: number,
+): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_update", {
+    id,
+    patch,
+    expectedRevision,
+  });
+}
+
+export async function entityArchive(
+  id: string,
+  expectedRevision: number,
+): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_archive", { id, expectedRevision });
+}
+
+export async function entityList(filter?: {
+  types?: EntityType[];
+  statuses?: string[];
+  include_archived?: boolean;
+  parent_id?: string;
+  limit?: number;
+}): Promise<Entity[]> {
+  requireTauri();
+  return invoke<Entity[]>("entity_list", { filter: filter ?? null });
+}
+
+export async function relationCreate(input: {
+  source_id: string;
+  target_id: string;
+  type: RelationType;
+}): Promise<Relation> {
+  requireTauri();
+  return invoke<Relation>("relation_create", { input });
+}
+
+export async function relationDelete(id: string): Promise<void> {
+  requireTauri();
+  return invoke<void>("relation_delete", { id });
+}
+
+export async function relationList(filter?: {
+  source_id?: string;
+  target_id?: string;
+  entity_id?: string;
+  rel_type?: RelationType;
+}): Promise<Relation[]> {
+  requireTauri();
+  return invoke<Relation[]>("relation_list", { filter: filter ?? null });
+}
+
+export async function taskTransition(
+  id: string,
+  status: TaskStatus,
+  expectedRevision: number,
+): Promise<TaskTransitionResult> {
+  requireTauri();
+  return invoke<TaskTransitionResult>("task_transition", {
+    id,
+    status,
+    expectedRevision,
+  });
+}
+
+export async function projectNextAction(projectId: string): Promise<ProjectNextAction> {
+  requireTauri();
+  return invoke<ProjectNextAction>("project_next_action", { projectId });
+}
+
+export async function graphQuery(input: GraphQueryInput): Promise<GraphQueryResult> {
+  requireTauri();
+  return invoke<GraphQueryResult>("graph_query", { input });
+}
+
+export async function workspaceList(): Promise<Workspace[]> {
+  requireTauri();
+  return invoke<Workspace[]>("workspace_list");
+}
+
+export async function workspaceGet(id: string): Promise<WorkspaceWithPositions> {
+  requireTauri();
+  return invoke<WorkspaceWithPositions>("workspace_get", { id });
+}
+
+export async function workspaceCreate(input: {
+  name: string;
+  mode: "global" | "focus" | "manual" | "dynamic";
+  root_entity_id?: string | null;
+  query_json?: Record<string, unknown>;
+  viewport_json?: ViewportJson;
+}): Promise<Workspace> {
+  requireTauri();
+  return invoke<Workspace>("workspace_create", { input });
+}
+
+export async function workspaceUpdate(
+  id: string,
+  patch: {
+    name?: string;
+    mode?: "global" | "focus" | "manual" | "dynamic";
+    root_entity_id?: string | null;
+    query_json?: Record<string, unknown>;
+    viewport_json?: ViewportJson;
+  },
+): Promise<Workspace> {
+  requireTauri();
+  return invoke<Workspace>("workspace_update", { id, patch });
+}
+
+export async function workspaceSavePositions(
+  workspaceId: string,
+  positions: CanvasPositionInput[],
+): Promise<CanvasPosition[]> {
+  requireTauri();
+  return invoke<CanvasPosition[]>("workspace_save_positions", {
+    workspaceId,
+    positions,
+  });
+}
+
+export async function workspaceRemovePosition(
+  workspaceId: string,
+  entityId: string,
+): Promise<void> {
+  requireTauri();
+  return invoke<void>("workspace_remove_position", { workspaceId, entityId });
+}
+
+export async function demoSeed(): Promise<number> {
+  requireTauri();
+  return invoke<number>("demo_seed");
 }

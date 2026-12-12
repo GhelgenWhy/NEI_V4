@@ -1,10 +1,23 @@
 import { NAV_ITEMS, useUiStore } from "../state/uiStore";
+import { GraphWorkspace } from "./graph/GraphWorkspace";
 
 export function MainWorkspace() {
   const activeSection = useUiStore((s) => s.activeSection);
   const vaultInfo = useUiStore((s) => s.vaultInfo);
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
   const current = NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0];
+
+  if (activeSection === "graph" && vaultInfo) {
+    return (
+      <main
+        className="main-workspace"
+        style={{ padding: 0, overflow: "hidden" }}
+        aria-label="Graph workspace"
+      >
+        <GraphWorkspace />
+      </main>
+    );
+  }
 
   return (
     <main className="main-workspace" aria-label={`${current.label} workspace`}>
@@ -22,8 +35,9 @@ export function MainWorkspace() {
         <p>{current.description}</p>
         {vaultInfo ? (
           <p>
-            Connected to <code>{vaultInfo.db_path}</code>. Graph canvas, execution views, and
-            knowledge editors will populate this workspace in Stages 2–4.
+            Connected to <code>{vaultInfo.db_path}</code>. Switch to <strong>Graph</strong> in
+            the sidebar to organize areas, projects, tasks, and relations on the infinite canvas.
+            Execution views (Today, Projects, Inbox) arrive in Stage 3.
           </p>
         ) : (
           <div>

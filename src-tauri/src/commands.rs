@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::Utc;
-use nei_core::service::{backup, entity, relation, task_engine};
+use nei_core::service::{backup, entity, graph, relation, task_engine, workspace};
 use nei_core::{
-    Actor, ApiError, AvailableTaskItem, CreateEntityInput, CreateRelationInput, DomainError,
-    Entity, EntityFilter, EntityWithDetails, ErrorCode, JsonSnapshot, ProjectNextAction, Relation,
-    RelationFilter, TaskStatus, TaskTransitionResult, UpdateEntityInput, Vault, VaultInfo,
+    Actor, ApiError, AvailableTaskItem, CanvasPosition, CanvasPositionInput, CreateEntityInput,
+    CreateRelationInput, CreateWorkspaceInput, DomainError, Entity, EntityFilter,
+    EntityWithDetails, ErrorCode, GraphQueryInput, GraphQueryResult, JsonSnapshot,
+    ProjectNextAction, Relation, RelationFilter, TaskStatus, TaskTransitionResult,
+    UpdateEntityInput, UpdateWorkspaceInput, Vault, VaultInfo, Workspace, WorkspaceWithPositions,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -218,4 +220,69 @@ pub fn backup_sqlite(state: State<'_, AppState>, dest_path: String) -> Result<()
 #[tauri::command]
 pub fn db_revision(state: State<'_, AppState>) -> Result<i64, ApiError> {
     state.with_vault(|v| v.db_revision())
+}
+
+#[tauri::command]
+pub fn graph_query(
+    state: State<'_, AppState>,
+    input: GraphQueryInput,
+) -> Result<GraphQueryResult, ApiError> {
+    state.with_vault(|v| graph::query_graph(v, input, Utc::now()))
+}
+
+#[tauri::command]
+pub fn workspace_list(state: State<'_, AppState>) -> Result<Vec<Workspace>, ApiError> {
+    state.with_vault(workspace::list_workspaces)
+}
+
+#[tauri::command]
+pub fn workspace_get(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<WorkspaceWithPositions, ApiError> {
+    state.with_vault(|v| workspace::get_workspace(v, &id))
+}
+
+#[tauri::command]
+pub fn workspace_create(
+    state: State<'_, AppState>,
+    input: CreateWorkspaceInput,
+) -> Result<Workspace, ApiError> {
+    state.with_vault(|v| workspace::create_workspace(v, input, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn workspace_update(
+    state: State<'_, AppState>,
+    id: String,
+    patch: UpdateWorkspaceInput,
+) -> Result<Workspace, ApiError> {
+    state.with_vault(|v| workspace::update_workspace(v, &id, patch, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn workspace_save_positions(
+    state: State<'_, AppState>,
+    workspace_id: String,
+    positions: Vec<CanvasPositionInput>,
+) -> Result<Vec<CanvasPosition>, ApiError> {
+    state.with_vault(|v| {
+        workspace::save_canvas_positions(v, &workspace_id, positions, &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn workspace_remove_position(
+    state: State<'_, AppState>,
+    workspace_id: String,
+    entity_id: String,
+) -> Result<(), ApiError> {
+    state.with_vault(|v| {
+        workspace::remove_canvas_position(v, &workspace_id, &entity_id, &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn demo_seed(state: State<'_, AppState>) -> Result<usize, ApiError> {
+    state.with_vault(|v| workspace::seed_demo_data(v, &Actor::user()))
 }

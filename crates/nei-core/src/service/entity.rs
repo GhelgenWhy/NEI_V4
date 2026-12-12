@@ -264,7 +264,25 @@ pub fn update_entity(
         )));
     }
 
-    if before.entity.entity_type != EntityType::Task && patch.task_details.is_some() {
+    let target_type = patch.entity_type.unwrap_or(before.entity.entity_type);
+
+    if before.entity.entity_type == EntityType::Task && target_type != EntityType::Task {
+        let has_depends_on: bool = tx
+            .query_row(
+                "SELECT 1 FROM relations WHERE type = 'depends_on' AND (source_id = ?1 OR target_id = ?1) LIMIT 1",
+                [id],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if has_depends_on {
+            return Err(DomainError::Validation(
+                "cannot change type from task while depends_on relations exist".to_string(),
+            ));
+        }
+    }
+
+    if target_type != EntityType::Task && patch.task_details.is_some() {
         return Err(DomainError::Validation(
             "task_details can only be updated on task entities".to_string(),
         ));
@@ -279,10 +297,16 @@ pub fn update_entity(
         .unwrap_or_else(|| before.entity.description.clone());
     let new_status = match patch.status {
         Some(s) => {
-            before.entity.entity_type.validate_status(&s)?;
+            target_type.validate_status(&s)?;
             s
         }
-        None => before.entity.status.clone(),
+        None => {
+            if target_type.validate_status(&before.entity.status).is_ok() {
+                before.entity.status.clone()
+            } else {
+                target_type.default_status().to_string()
+            }
+        }
     };
     let new_priority = match patch.priority {
         Some(p) => {
@@ -301,10 +325,11 @@ pub fn update_entity(
 
     tx.execute(
         "UPDATE entities
-         SET title = ?1, description = ?2, status = ?3, priority = ?4,
-             properties_json = ?5, updated_at = ?6, revision = ?7
-         WHERE id = ?8",
+         SET type = ?1, title = ?2, description = ?3, status = ?4, priority = ?5,
+             properties_json = ?6, updated_at = ?7, revision = ?8
+         WHERE id = ?9",
         params![
+            target_type.as_str(),
             new_title,
             new_description,
             new_status,
@@ -316,7 +341,7 @@ pub fn update_entity(
         ],
     )?;
 
-    if before.entity.entity_type == EntityType::Task {
+    if target_type == EntityType::Task {
         let mut td = before.task_details.clone().unwrap_or_else(|| TaskDetails {
             entity_id: id.to_string(),
             ..Default::default()

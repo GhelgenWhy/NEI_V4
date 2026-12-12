@@ -1,5 +1,12 @@
 import { create } from "zustand";
-import type { VaultInfo } from "../api/tauri";
+import type { VaultInfo, ViewportJson } from "../api/tauri";
+
+export interface GraphNavEntry {
+  workspaceId: string;
+  focusRootId: string | null;
+  label: string;
+  viewport: ViewportJson;
+}
 
 export type NavSection =
   | "today"
@@ -109,6 +116,13 @@ interface UiState {
   vaultModalOpen: boolean;
   vaultInfo: VaultInfo | null;
   vaultError: string | null;
+  selectedEntityId: string | null;
+  activeWorkspaceId: string;
+  focusRootId: string | null;
+  focusLabel: string | null;
+  graphNavStack: GraphNavEntry[];
+  pendingRestoreViewport: ViewportJson | null;
+  dataVersion: number;
   setActiveSection: (section: NavSection) => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
@@ -120,6 +134,16 @@ interface UiState {
   setVaultModalOpen: (open: boolean) => void;
   setVaultInfo: (info: VaultInfo | null) => void;
   setVaultError: (error: string | null) => void;
+  setSelectedEntityId: (id: string | null) => void;
+  setActiveWorkspaceId: (id: string) => void;
+  pushFocusGraph: (
+    rootId: string,
+    label: string,
+    currentViewport: ViewportJson,
+  ) => void;
+  popGraphNav: () => void;
+  clearPendingRestoreViewport: () => void;
+  bumpDataVersion: () => void;
 }
 
 const initialPrefs = typeof window !== "undefined" ? readStoredPrefs() : {};
@@ -135,6 +159,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   vaultModalOpen: false,
   vaultInfo: null,
   vaultError: null,
+  selectedEntityId: null,
+  activeWorkspaceId: "default-global",
+  focusRootId: null,
+  focusLabel: null,
+  graphNavStack: [],
+  pendingRestoreViewport: null,
+  dataVersion: 0,
 
   setActiveSection: (activeSection) => set({ activeSection }),
 
@@ -219,4 +250,46 @@ export const useUiStore = create<UiState>((set, get) => ({
   setVaultModalOpen: (vaultModalOpen) => set({ vaultModalOpen }),
   setVaultInfo: (vaultInfo) => set({ vaultInfo }),
   setVaultError: (vaultError) => set({ vaultError }),
+  setSelectedEntityId: (selectedEntityId) => set({ selectedEntityId }),
+  setActiveWorkspaceId: (activeWorkspaceId) =>
+    set({
+      activeWorkspaceId,
+      focusRootId: null,
+      focusLabel: null,
+      graphNavStack: [],
+    }),
+  pushFocusGraph: (rootId, label, currentViewport) => {
+    const s = get();
+    set({
+      graphNavStack: [
+        ...s.graphNavStack,
+        {
+          workspaceId: s.activeWorkspaceId,
+          focusRootId: s.focusRootId,
+          label: s.focusLabel ?? "Board",
+          viewport: currentViewport,
+        },
+      ],
+      focusRootId: rootId,
+      focusLabel: label,
+      activeSection: "graph",
+    });
+  },
+  popGraphNav: () => {
+    const s = get();
+    if (s.graphNavStack.length === 0) {
+      set({ focusRootId: null, focusLabel: null });
+      return;
+    }
+    const prev = s.graphNavStack[s.graphNavStack.length - 1];
+    set({
+      graphNavStack: s.graphNavStack.slice(0, -1),
+      activeWorkspaceId: prev.workspaceId,
+      focusRootId: prev.focusRootId,
+      focusLabel: prev.focusRootId ? prev.label : null,
+      pendingRestoreViewport: prev.viewport,
+    });
+  },
+  clearPendingRestoreViewport: () => set({ pendingRestoreViewport: null }),
+  bumpDataVersion: () => set((s) => ({ dataVersion: s.dataVersion + 1 })),
 }));

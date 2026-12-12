@@ -18,6 +18,13 @@ describe("NEI v4 Desktop Shell", () => {
       vaultModalOpen: false,
       vaultInfo: null,
       vaultError: null,
+      selectedEntityId: null,
+      activeWorkspaceId: "default-global",
+      focusRootId: null,
+      focusLabel: null,
+      graphNavStack: [],
+      pendingRestoreViewport: null,
+      dataVersion: 0,
     });
   });
 

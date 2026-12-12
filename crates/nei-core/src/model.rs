@@ -312,6 +312,8 @@ pub struct CreateEntityInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UpdateEntityInput {
+    #[serde(rename = "type")]
+    pub entity_type: Option<EntityType>,
     pub title: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
@@ -451,6 +453,88 @@ pub struct JsonSnapshot {
     pub change_log: Vec<Value>,
     pub proposals: Vec<Value>,
     pub settings: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GraphQueryInput {
+    pub root_id: Option<String>,
+    pub entity_ids: Option<Vec<String>>,
+    pub depth: Option<u32>,
+    pub entity_types: Option<Vec<EntityType>>,
+    pub relation_types: Option<Vec<RelationType>>,
+    #[serde(default)]
+    pub include_archived: bool,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphNode {
+    pub entity: Entity,
+    pub open_task_count: usize,
+    pub availability: Option<TaskAvailability>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphQueryResult {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<Relation>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub mode: String,
+    pub root_entity_id: Option<String>,
+    pub query_json: Value,
+    pub viewport_json: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateWorkspaceInput {
+    pub name: String,
+    pub mode: String,
+    pub root_entity_id: Option<String>,
+    pub query_json: Option<Value>,
+    pub viewport_json: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UpdateWorkspaceInput {
+    pub name: Option<String>,
+    pub mode: Option<String>,
+    pub root_entity_id: Option<Option<String>>,
+    pub query_json: Option<Value>,
+    pub viewport_json: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CanvasPosition {
+    pub workspace_id: String,
+    pub entity_id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CanvasPositionInput {
+    pub entity_id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceWithPositions {
+    pub workspace: Workspace,
+    pub positions: Vec<CanvasPosition>,
 }
 
 pub fn validate_title(title: &str) -> DomainResult<String> {

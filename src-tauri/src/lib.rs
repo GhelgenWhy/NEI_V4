@@ -57,6 +57,14 @@ pub fn run() {
             commands::export_json_snapshot,
             commands::backup_sqlite,
             commands::db_revision,
+            commands::graph_query,
+            commands::workspace_list,
+            commands::workspace_get,
+            commands::workspace_create,
+            commands::workspace_update,
+            commands::workspace_save_positions,
+            commands::workspace_remove_position,
+            commands::demo_seed,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEI desktop application");

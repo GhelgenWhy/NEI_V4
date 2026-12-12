@@ -30,6 +30,7 @@ export function App() {
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
   const setVaultInfo = useUiStore((s) => s.setVaultInfo);
+  const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
 
   const draggingSideRef = useRef<"left" | "right" | null>(null);
   const startXRef = useRef(0);
@@ -54,8 +55,13 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setCommandPaletteOpen(false);
-        setVaultModalOpen(false);
+        const state = useUiStore.getState();
+        if (state.commandPaletteOpen || state.vaultModalOpen) {
+          setCommandPaletteOpen(false);
+          setVaultModalOpen(false);
+        } else if (state.selectedEntityId) {
+          setSelectedEntityId(null);
+        }
         return;
       }
 
@@ -71,7 +77,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, setVaultModalOpen]);
+  }, [setCommandPaletteOpen, setVaultModalOpen, setSelectedEntityId]);
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
