@@ -556,6 +556,127 @@ pub struct ProjectOverview {
     pub next_action: ProjectNextAction,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentRecord {
+    pub entity_id: String,
+    pub markdown: String,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentRecord {
+    pub id: String,
+    pub entity_id: String,
+    pub relative_path: String,
+    pub original_name: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BacklinkItem {
+    pub entity: Entity,
+    pub via: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SearchInput {
+    pub query: String,
+    pub entity_types: Option<Vec<EntityType>>,
+    pub statuses: Option<Vec<String>>,
+    #[serde(default)]
+    pub include_archived: bool,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub entity: Entity,
+    pub snippet: String,
+    pub rank: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResult {
+    pub items: Vec<SearchHit>,
+    pub total: usize,
+    pub next_offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TimelineFilter {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub types: Option<Vec<EntityType>>,
+    pub entity_id: Option<String>,
+    pub kind: Option<String>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimelineItem {
+    pub id: String,
+    pub entity_id: String,
+    pub entity_type: EntityType,
+    pub title: String,
+    pub status: String,
+    pub timestamp: String,
+    pub kind: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportPreviewItem {
+    pub relative_path: String,
+    pub title: String,
+    pub action: String,
+    pub reason: Option<String>,
+    pub wikilinks: Vec<String>,
+    pub attachments: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportPreview {
+    pub source_dir: String,
+    pub items: Vec<ImportPreviewItem>,
+    pub unresolved_links: Vec<String>,
+    pub attachment_count: usize,
+    pub conflict_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportReport {
+    pub created: usize,
+    pub unchanged: usize,
+    pub conflicts: usize,
+    pub attachments_imported: usize,
+    pub relations_created: usize,
+    pub unresolved_links: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeLogEntry {
+    pub id: String,
+    pub change_set_id: String,
+    pub entity_or_relation_id: String,
+    pub operation: String,
+    pub before_json: Option<Value>,
+    pub after_json: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeSetRecord {
+    pub id: String,
+    pub actor_type: String,
+    pub actor_id: String,
+    pub source_ref: Option<String>,
+    pub timestamp: String,
+    pub summary: String,
+    pub entries: Vec<ChangeLogEntry>,
+}
+
 pub fn validate_title(title: &str) -> DomainResult<String> {
     let trimmed = title.trim();
     if trimmed.is_empty() {

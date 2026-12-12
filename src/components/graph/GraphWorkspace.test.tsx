@@ -19,6 +19,7 @@ vi.mock("../../api/tauri", async () => {
     entityList: vi.fn(),
     entityUpdate: vi.fn(),
     relationList: vi.fn(),
+    historyList: vi.fn(),
     projectNextAction: vi.fn(),
     demoSeed: vi.fn(),
   };
@@ -165,6 +166,7 @@ describe("GraphWorkspace and Live Inspector", () => {
       },
     ]);
     mocked.entityList.mockResolvedValue([sampleProject, sampleTask]);
+    mocked.historyList.mockResolvedValue([]);
     mocked.projectNextAction.mockResolvedValue({
       project_id: "proj-1",
       task: { ...sampleTask, task_details: null },

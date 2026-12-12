@@ -70,6 +70,18 @@ pub fn run() {
             commands::setting_get,
             commands::setting_set,
             commands::entity_unarchive,
+            commands::document_get,
+            commands::document_save,
+            commands::backlinks_list,
+            commands::attachment_add,
+            commands::attachment_list,
+            commands::search_vault,
+            commands::timeline_query,
+            commands::obsidian_import_preview,
+            commands::obsidian_import_commit,
+            commands::history_list,
+            commands::history_undo,
+            commands::restore_json_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEI desktop application");

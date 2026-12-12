@@ -3,14 +3,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::backup::Backup;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
 use crate::db::Vault;
 use crate::error::{DomainError, DomainResult};
 use crate::model::{
     now_utc_rfc3339, Entity, EntityType, JsonSnapshot, Relation, RelationType, TaskDetails,
+    VaultInfo,
 };
+use crate::service::entity::sync_fts_entity;
 
 pub fn export_json_snapshot(vault: &Vault) -> DomainResult<JsonSnapshot> {
     let mut conn = vault.connect()?;
@@ -290,4 +292,143 @@ pub fn backup_sqlite<P: AsRef<Path>>(vault: &Vault, dest_path: P) -> DomainResul
         backup.run_to_completion(100, Duration::from_millis(10), None)?;
     }
     Ok(())
+}
+
+pub fn restore_json_snapshot<P: AsRef<Path>>(
+    snapshot: &JsonSnapshot,
+    target_dir: P,
+) -> DomainResult<VaultInfo> {
+    let target = target_dir.as_ref();
+    if target.join("nei.db").exists() {
+        return Err(DomainError::Conflict(format!(
+            "target restore directory already contains nei.db: {}",
+            target.display()
+        )));
+    }
+
+    let vault = Vault::open_or_create(target)?;
+    let mut conn = vault.connect()?;
+    let tx = conn.transaction()?;
+
+    for ent in &snapshot.entities {
+        tx.execute(
+            "INSERT INTO entities (id, type, title, description, status, priority, properties_json,
+                                   created_at, updated_at, archived_at, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                ent.id,
+                ent.entity_type.as_str(),
+                ent.title,
+                ent.description,
+                ent.status,
+                ent.priority,
+                serde_json::to_string(&ent.properties_json)?,
+                ent.created_at,
+                ent.updated_at,
+                ent.archived_at,
+                ent.revision,
+            ],
+        )?;
+    }
+
+    for td in &snapshot.task_details {
+        tx.execute(
+            "INSERT INTO task_details (entity_id, due_date, due_at, scheduled_at, estimate_min,
+                                       waiting_reason, waiting_until, completed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                td.entity_id,
+                td.due_date,
+                td.due_at,
+                td.scheduled_at,
+                td.estimate_min,
+                td.waiting_reason,
+                td.waiting_until,
+                td.completed_at,
+            ],
+        )?;
+    }
+
+    for rel in &snapshot.relations {
+        tx.execute(
+            "INSERT INTO relations (id, source_id, target_id, type, properties_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                rel.id,
+                rel.source_id,
+                rel.target_id,
+                rel.rel_type.as_str(),
+                serde_json::to_string(&rel.properties_json)?,
+                rel.created_at,
+            ],
+        )?;
+    }
+
+    for doc in &snapshot.documents {
+        let eid = doc.get("entity_id").and_then(|v| v.as_str()).unwrap_or("");
+        let md = doc.get("markdown").and_then(|v| v.as_str()).unwrap_or("");
+        let rev = doc.get("revision").and_then(|v| v.as_i64()).unwrap_or(1);
+        if !eid.is_empty() {
+            tx.execute(
+                "INSERT INTO documents (entity_id, markdown, revision) VALUES (?1, ?2, ?3)",
+                params![eid, md, rev],
+            )?;
+        }
+    }
+
+    for ws in &snapshot.workspaces {
+        let id = ws.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let name = ws.get("name").and_then(|v| v.as_str()).unwrap_or("Board");
+        let mode = ws.get("mode").and_then(|v| v.as_str()).unwrap_or("global");
+        let root_id = ws.get("root_entity_id").and_then(|v| v.as_str());
+        let query_json = serde_json::to_string(ws.get("query_json").unwrap_or(&json!({})))?;
+        let viewport_json =
+            serde_json::to_string(ws.get("viewport_json").unwrap_or(&json!({})))?;
+        if !id.is_empty() {
+            tx.execute(
+                "INSERT INTO workspaces (id, name, mode, root_entity_id, query_json, viewport_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, name, mode, root_id, query_json, viewport_json],
+            )?;
+        }
+    }
+
+    for pos in &snapshot.canvas_positions {
+        let wid = pos.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("");
+        let eid = pos.get("entity_id").and_then(|v| v.as_str()).unwrap_or("");
+        let x = pos.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let y = pos.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let width = pos.get("width").and_then(|v| v.as_f64());
+        let height = pos.get("height").and_then(|v| v.as_f64());
+        let pinned = if pos.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false) {
+            1
+        } else {
+            0
+        };
+        if !wid.is_empty() && !eid.is_empty() {
+            tx.execute(
+                "INSERT INTO canvas_positions (workspace_id, entity_id, x, y, width, height, pinned)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![wid, eid, x, y, width, height, pinned],
+            )?;
+        }
+    }
+
+    for st in &snapshot.settings {
+        let key = st.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let val = serde_json::to_string(st.get("value_json").unwrap_or(&json!(null)))?;
+        if !key.is_empty() {
+            tx.execute(
+                "INSERT INTO settings (key, value_json) VALUES (?1, ?2)",
+                params![key, val],
+            )?;
+        }
+    }
+
+    for ent in &snapshot.entities {
+        sync_fts_entity(&tx, &ent.id)?;
+    }
+
+    tx.commit()?;
+    vault.info()
 }

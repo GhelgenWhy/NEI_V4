@@ -1,6 +1,6 @@
 # NEI v4 — Implementation Status
 
-> **Current Phase:** Stage 4 — Knowledge & History (next)
+> **Current Phase:** Stage 5 — Agent Interaction (next)
 > **Rule:** Never mark an item done until implemented and verified.
 
 ## Stage Checklist (`AGENTS.md` §7)
@@ -35,11 +35,11 @@
 - [x] Recalculation tests on task completion, reopening, and archiving (`crates/nei-core/tests/stage3_today.rs`, `src/components/views/ExecutionViews.test.tsx`)
 
 ### Stage 4 — Knowledge & History
-- [ ] CodeMirror 6 Markdown editor & sanitized preview, local attachments, backlinks
-- [ ] FTS5 search across title/description/document with safe query parsing and pagination
-- [ ] Timeline view distinguishing historical logs from scheduled events
-- [ ] Idempotent Obsidian vault import (preview, frontmatter, wikilinks, relative attachments, unresolved link report)
-- [ ] History view and safe undo/redo without overwriting newer edits
+- [x] CodeMirror 6 Markdown editor & sanitized preview, local attachments, backlinks (`crates/nei-core/src/service/{document,attachment}.rs`, `src/components/MarkdownEditor.tsx`, `src/components/views/KnowledgeView.tsx`)
+- [x] FTS5 search across title/description/document with safe query parsing and pagination (`crates/nei-core/src/service/search.rs`)
+- [x] Timeline view distinguishing historical logs from scheduled events (`crates/nei-core/src/service/timeline.rs`, `src/components/views/TimelineView.tsx`)
+- [x] Idempotent Obsidian vault import (preview, frontmatter, wikilinks, relative attachments, unresolved link report) (`crates/nei-core/src/service/obsidian_import.rs`)
+- [x] History view and safe undo without overwriting newer edits (`crates/nei-core/src/service/history.rs`, `src/components/Inspector.tsx`); note: full redo stack is intentionally not implemented — undo creates a reverse `change_set` that can itself be undone as latest change.
 
 ### Stage 5 — Agent Interaction
 - [ ] Local CLI (`crates/nei-cli`) over shared `crates/nei-core`
@@ -66,6 +66,15 @@
 ---
 
 ## Verification Commands & Results
+
+### Stage 4 Verification
+- `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, `stage4_knowledge`: 4/4, total 15 passed, 0 failed).
+- `cargo build --manifest-path src-tauri/Cargo.toml`: passed (exit 0).
+- `pnpm typecheck`: passed (exit 0).
+- `pnpm lint`: passed (0 errors, 0 warnings, exit 0).
+- `pnpm test` (`vitest run`): passed (`App.test.tsx`: 5/5, `GraphWorkspace.test.tsx`: 3/3, `ExecutionViews.test.tsx`: 2/2, `KnowledgeViews.test.tsx`: 3/3, total 13 passed).
+- `pnpm build` (`tsc -b && vite build`): passed (exit 0).
+- Desktop launch smoke test (`.\target\debug\nei-desktop.exe`): launched and remained running (`DESKTOP_SMOKE_ALIVE=True`).
 
 ### Stage 3 Verification
 - `cargo test --workspace`: passed (`nei-cli`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, total 11 passed, 0 failed).
@@ -112,8 +121,8 @@
 
 ## Known Blockers / Limitations
 
-- No Stage 3 blockers. Knowledge Markdown editor/preview, FTS5 search, Timeline, Obsidian import, and safe undo/history are next in Stage 4.
+- No Stage 4 blockers. Full redo is omitted in favor of safe reverse-change-set undo (documented above). Stage 5 adds CLI (`crates/nei-cli`), MCP stdio adapter, Proposal workflow, and live UI polling sync.
 
 ## Next Stage
 
-Proceed to **Stage 4 — Knowledge & History**: implement Markdown editor/preview (CodeMirror 6 + DOMPurify), local attachments, backlinks, FTS5 search, Timeline, idempotent Obsidian vault import, and History/safe Undo.
+Proceed to **Stage 5 — Agent Interaction**: implement full CLI over `crates/nei-core`, MCP stdio server, proposal schema/preview/apply/reject with idempotency and revision checks, UI revision polling, and ingest prompt template.

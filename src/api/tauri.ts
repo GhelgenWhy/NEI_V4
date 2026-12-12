@@ -212,6 +212,95 @@ export interface ProjectOverview {
   next_action: ProjectNextAction;
 }
 
+export interface DocumentRecord {
+  entity_id: string;
+  markdown: string;
+  revision: number;
+}
+
+export interface AttachmentRecord {
+  id: string;
+  entity_id: string;
+  relative_path: string;
+  original_name: string;
+  mime: string;
+  size: number;
+  sha256: string;
+}
+
+export interface BacklinkItem {
+  entity: Entity;
+  via: string;
+}
+
+export interface SearchHit {
+  entity: Entity;
+  snippet: string;
+  rank: number;
+}
+
+export interface SearchResult {
+  items: SearchHit[];
+  total: number;
+  next_offset: number | null;
+}
+
+export interface TimelineItem {
+  id: string;
+  entity_id: string;
+  entity_type: EntityType;
+  title: string;
+  status: string;
+  timestamp: string;
+  kind: "historical_log" | "scheduled_event";
+  detail: string | null;
+}
+
+export interface ImportPreviewItem {
+  relative_path: string;
+  title: string;
+  action: "create" | "unchanged" | "conflict";
+  reason: string | null;
+  wikilinks: string[];
+  attachments: string[];
+}
+
+export interface ImportPreview {
+  source_dir: string;
+  items: ImportPreviewItem[];
+  unresolved_links: string[];
+  attachment_count: number;
+  conflict_count: number;
+}
+
+export interface ImportReport {
+  created: number;
+  unchanged: number;
+  conflicts: number;
+  attachments_imported: number;
+  relations_created: number;
+  unresolved_links: string[];
+}
+
+export interface ChangeLogEntry {
+  id: string;
+  change_set_id: string;
+  entity_or_relation_id: string;
+  operation: string;
+  before_json: unknown;
+  after_json: unknown;
+}
+
+export interface ChangeSetRecord {
+  id: string;
+  actor_type: string;
+  actor_id: string;
+  source_ref: string | null;
+  timestamp: string;
+  summary: string;
+  entries: ChangeLogEntry[];
+}
+
 export interface CreateEntityInput {
   type: EntityType;
   title: string;
@@ -449,4 +538,88 @@ export async function entityUnarchive(
 ): Promise<EntityWithDetails> {
   requireTauri();
   return invoke<EntityWithDetails>("entity_unarchive", { id, expectedRevision });
+}
+
+export async function documentGet(entityId: string): Promise<DocumentRecord> {
+  requireTauri();
+  return invoke<DocumentRecord>("document_get", { entityId });
+}
+
+export async function documentSave(
+  entityId: string,
+  markdown: string,
+  expectedRevision: number,
+): Promise<DocumentRecord> {
+  requireTauri();
+  return invoke<DocumentRecord>("document_save", {
+    entityId,
+    markdown,
+    expectedRevision,
+  });
+}
+
+export async function backlinksList(entityId: string): Promise<BacklinkItem[]> {
+  requireTauri();
+  return invoke<BacklinkItem[]>("backlinks_list", { entityId });
+}
+
+export async function attachmentAdd(
+  entityId: string,
+  sourcePath: string,
+): Promise<AttachmentRecord> {
+  requireTauri();
+  return invoke<AttachmentRecord>("attachment_add", { entityId, sourcePath });
+}
+
+export async function attachmentList(entityId: string): Promise<AttachmentRecord[]> {
+  requireTauri();
+  return invoke<AttachmentRecord[]>("attachment_list", { entityId });
+}
+
+export async function searchVault(input: {
+  query: string;
+  entity_types?: EntityType[];
+  include_archived?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<SearchResult> {
+  requireTauri();
+  return invoke<SearchResult>("search_vault", { input });
+}
+
+export async function timelineQuery(filter?: {
+  from?: string;
+  to?: string;
+  kind?: string;
+  entity_id?: string;
+  limit?: number;
+}): Promise<TimelineItem[]> {
+  requireTauri();
+  return invoke<TimelineItem[]>("timeline_query", { filter: filter ?? null });
+}
+
+export async function obsidianImportPreview(sourceDir: string): Promise<ImportPreview> {
+  requireTauri();
+  return invoke<ImportPreview>("obsidian_import_preview", { sourceDir });
+}
+
+export async function obsidianImportCommit(sourceDir: string): Promise<ImportReport> {
+  requireTauri();
+  return invoke<ImportReport>("obsidian_import_commit", { sourceDir });
+}
+
+export async function historyList(
+  entityId?: string,
+  limit?: number,
+): Promise<ChangeSetRecord[]> {
+  requireTauri();
+  return invoke<ChangeSetRecord[]>("history_list", {
+    entityId: entityId ?? null,
+    limit: limit ?? null,
+  });
+}
+
+export async function historyUndo(changeSetId: string): Promise<ChangeSetRecord> {
+  requireTauri();
+  return invoke<ChangeSetRecord>("history_undo", { changeSetId });
 }

@@ -3,14 +3,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::Utc;
-use nei_core::service::{backup, entity, graph, relation, settings, task_engine, today, workspace};
+use nei_core::service::{
+    attachment, backup, document, entity, graph, history, obsidian_import, relation, search,
+    settings, task_engine, timeline, today, workspace,
+};
 use nei_core::{
-    Actor, ApiError, AvailableTaskItem, CanvasPosition, CanvasPositionInput, CreateEntityInput,
-    CreateRelationInput, CreateWorkspaceInput, DomainError, Entity, EntityFilter,
-    EntityWithDetails, ErrorCode, GraphQueryInput, GraphQueryResult, JsonSnapshot,
-    ProjectNextAction, ProjectOverview, Relation, RelationFilter, TaskStatus, TaskTransitionResult,
-    TodaySummary, UpdateEntityInput, UpdateWorkspaceInput, Vault, VaultInfo, Workspace,
-    WorkspaceWithPositions,
+    Actor, ApiError, AttachmentRecord, AvailableTaskItem, BacklinkItem, CanvasPosition,
+    CanvasPositionInput, ChangeSetRecord, CreateEntityInput, CreateRelationInput,
+    CreateWorkspaceInput, DocumentRecord, DomainError, Entity, EntityFilter, EntityWithDetails,
+    ErrorCode, GraphQueryInput, GraphQueryResult, ImportPreview, ImportReport, JsonSnapshot,
+    ProjectNextAction, ProjectOverview, Relation, RelationFilter, SearchInput, SearchResult,
+    TaskStatus, TaskTransitionResult, TimelineFilter, TimelineItem, TodaySummary,
+    UpdateEntityInput, UpdateWorkspaceInput, Vault, VaultInfo, Workspace, WorkspaceWithPositions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -323,4 +327,110 @@ pub fn entity_unarchive(
     expected_revision: i64,
 ) -> Result<EntityWithDetails, ApiError> {
     state.with_vault(|v| entity::unarchive_entity(v, &id, expected_revision, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn document_get(
+    state: State<'_, AppState>,
+    entity_id: String,
+) -> Result<DocumentRecord, ApiError> {
+    state.with_vault(|v| document::get_document(v, &entity_id))
+}
+
+#[tauri::command]
+pub fn document_save(
+    state: State<'_, AppState>,
+    entity_id: String,
+    markdown: String,
+    expected_revision: i64,
+) -> Result<DocumentRecord, ApiError> {
+    state.with_vault(|v| {
+        document::save_document(v, &entity_id, markdown, expected_revision, &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn backlinks_list(
+    state: State<'_, AppState>,
+    entity_id: String,
+) -> Result<Vec<BacklinkItem>, ApiError> {
+    state.with_vault(|v| document::list_backlinks(v, &entity_id))
+}
+
+#[tauri::command]
+pub fn attachment_add(
+    state: State<'_, AppState>,
+    entity_id: String,
+    source_path: String,
+) -> Result<AttachmentRecord, ApiError> {
+    state.with_vault(|v| {
+        attachment::add_attachment(v, &entity_id, Path::new(&source_path), &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn attachment_list(
+    state: State<'_, AppState>,
+    entity_id: String,
+) -> Result<Vec<AttachmentRecord>, ApiError> {
+    state.with_vault(|v| attachment::list_attachments(v, &entity_id))
+}
+
+#[tauri::command]
+pub fn search_vault(
+    state: State<'_, AppState>,
+    input: SearchInput,
+) -> Result<SearchResult, ApiError> {
+    state.with_vault(|v| search::search_vault(v, input))
+}
+
+#[tauri::command]
+pub fn timeline_query(
+    state: State<'_, AppState>,
+    filter: Option<TimelineFilter>,
+) -> Result<Vec<TimelineItem>, ApiError> {
+    state.with_vault(|v| timeline::query_timeline(v, filter.unwrap_or_default()))
+}
+
+#[tauri::command]
+pub fn obsidian_import_preview(
+    state: State<'_, AppState>,
+    source_dir: String,
+) -> Result<ImportPreview, ApiError> {
+    state.with_vault(|v| obsidian_import::import_obsidian_preview(v, Path::new(&source_dir)))
+}
+
+#[tauri::command]
+pub fn obsidian_import_commit(
+    state: State<'_, AppState>,
+    source_dir: String,
+) -> Result<ImportReport, ApiError> {
+    state.with_vault(|v| {
+        obsidian_import::import_obsidian_commit(v, Path::new(&source_dir), &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn history_list(
+    state: State<'_, AppState>,
+    entity_id: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<ChangeSetRecord>, ApiError> {
+    state.with_vault(|v| history::list_history(v, entity_id.as_deref(), limit))
+}
+
+#[tauri::command]
+pub fn history_undo(
+    state: State<'_, AppState>,
+    change_set_id: String,
+) -> Result<ChangeSetRecord, ApiError> {
+    state.with_vault(|v| history::undo_change_set(v, &change_set_id, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn restore_json_snapshot(
+    snapshot: JsonSnapshot,
+    target_dir: String,
+) -> Result<VaultInfo, ApiError> {
+    backup::restore_json_snapshot(&snapshot, Path::new(&target_dir)).map_err(|e| e.to_api_error())
 }

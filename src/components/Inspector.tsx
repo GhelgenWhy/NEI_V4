@@ -6,6 +6,8 @@ import {
   entityList,
   entityUpdate,
   formatApiError,
+  historyList,
+  historyUndo,
   projectNextAction,
   relationCreate,
   relationDelete,
@@ -13,6 +15,7 @@ import {
   taskTransition,
   workspaceGet,
   workspaceSavePositions,
+  type ChangeSetRecord,
   type Entity,
   type EntityType,
   type EntityWithDetails,
@@ -111,6 +114,7 @@ export function Inspector() {
   const [relations, setRelations] = useState<Relation[]>([]);
   const [allEntities, setAllEntities] = useState<Entity[]>([]);
   const [nextAction, setNextAction] = useState<ProjectNextAction | null>(null);
+  const [historyItems, setHistoryItems] = useState<ChangeSetRecord[]>([]);
   const [isPinned, setIsPinned] = useState(false);
 
   const [title, setTitle] = useState("");
@@ -139,16 +143,18 @@ export function Inspector() {
 
     setErrorMsg(null);
     try {
-      const [ent, rels, list, ws] = await Promise.all([
+      const [ent, rels, list, ws, hist] = await Promise.all([
         entityGet(selectedEntityId),
         relationList({ entity_id: selectedEntityId }),
         entityList({ limit: 300 }),
         workspaceGet(activeWorkspaceId).catch(() => null),
+        historyList(selectedEntityId, 10).catch(() => []),
       ]);
 
       setDetails(ent);
       setRelations(rels);
       setAllEntities(list);
+      setHistoryItems(hist);
       setTitle(ent.title);
       setDescription(ent.description);
       setEntityType(ent.type);
@@ -594,10 +600,37 @@ export function Inspector() {
       </div>
 
       <div className="inspector-section">
-        <span className="inspector-label">History</span>
-        <span className="workspace-meta">
-          rev {details.revision} · updated {details.updated_at}
-        </span>
+        <span className="inspector-label">History (rev {details.revision})</span>
+        {historyItems.length === 0 ? (
+          <span className="workspace-meta">updated {details.updated_at}</span>
+        ) : (
+          <ul className="inspector-list">
+            {historyItems.map((cs, idx) => (
+              <li key={cs.id} className="inspector-list-item">
+                <span>
+                  {cs.summary} ({cs.actor_type})
+                </span>
+                {idx === 0 && !cs.source_ref?.startsWith("undo:") && (
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={async () => {
+                      setErrorMsg(null);
+                      try {
+                        await historyUndo(cs.id);
+                        bumpDataVersion();
+                      } catch (err) {
+                        setErrorMsg(formatApiError(err));
+                      }
+                    }}
+                  >
+                    Undo
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </aside>
   );

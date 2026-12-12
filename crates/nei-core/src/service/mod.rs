@@ -1,9 +1,15 @@
+pub mod attachment;
 pub mod audit;
 pub mod backup;
+pub mod document;
 pub mod entity;
 pub mod graph;
+pub mod history;
+pub mod obsidian_import;
 pub mod relation;
+pub mod search;
 pub mod settings;
 pub mod task_engine;
+pub mod timeline;
 pub mod today;
 pub mod workspace;

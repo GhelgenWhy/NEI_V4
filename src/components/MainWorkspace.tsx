@@ -4,6 +4,8 @@ import { TodayView } from "./views/TodayView";
 import { ProjectsView } from "./views/ProjectsView";
 import { InboxView } from "./views/InboxView";
 import { ArchiveView } from "./views/ArchiveView";
+import { KnowledgeView } from "./views/KnowledgeView";
+import { TimelineView } from "./views/TimelineView";
 
 export function MainWorkspace() {
   const activeSection = useUiStore((s) => s.activeSection);
@@ -56,6 +58,10 @@ export function MainWorkspace() {
         <ProjectsView />
       ) : activeSection === "inbox" ? (
         <InboxView />
+      ) : activeSection === "timeline" ? (
+        <TimelineView />
+      ) : activeSection === "knowledge" ? (
+        <KnowledgeView />
       ) : activeSection === "archive" ? (
         <ArchiveView />
       ) : (
@@ -63,7 +69,7 @@ export function MainWorkspace() {
           <h2>{current.label}</h2>
           <p>{current.description}</p>
           <p>
-            Connected to <code>{vaultInfo.db_path}</code>. {current.label} view arrives in Stage 4 / Stage 6.
+            Connected to <code>{vaultInfo.db_path}</code>. {current.label} view arrives in Stage 6.
           </p>
         </section>
       )}

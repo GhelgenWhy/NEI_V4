@@ -11,7 +11,7 @@ use crate::model::{
 };
 use crate::service::audit::{record_change_set, ChangeEntry};
 
-fn row_to_entity(row: &Row<'_>) -> rusqlite::Result<Entity> {
+pub(crate) fn row_to_entity(row: &Row<'_>) -> rusqlite::Result<Entity> {
     let type_str: String = row.get(1)?;
     let props_str: String = row.get(6)?;
     let entity_type = EntityType::parse(&type_str).map_err(|e| {
