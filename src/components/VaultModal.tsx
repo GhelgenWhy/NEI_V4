@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { formatApiError, isTauriRuntime, openOrCreateVault } from "../api/tauri";
+import {
+  backupCreateVerified,
+  formatApiError,
+  isTauriRuntime,
+  openOrCreateVault,
+} from "../api/tauri";
 import { useUiStore } from "../state/uiStore";
 
 export function VaultModal() {
@@ -12,12 +17,14 @@ export function VaultModal() {
   const setVaultError = useUiStore((s) => s.setVaultError);
 
   const [pathInput, setPathInput] = useState("");
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setPathInput(vaultInfo?.path ?? "");
+      setBackupStatus(null);
       setVaultError(null);
       inputRef.current?.focus();
     }
@@ -124,6 +131,35 @@ export function VaultModal() {
           )}
 
           <div className="modal-actions">
+            {vaultInfo && isTauriRuntime() && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={busy}
+                onClick={async () => {
+                  try {
+                    const dest = await openDialog({
+                      directory: true,
+                      multiple: false,
+                      title: "Select Empty Folder for Verified Backup",
+                    });
+                    if (typeof dest === "string" && dest.length > 0) {
+                      setBusy(true);
+                      const manifest = await backupCreateVerified(dest);
+                      setBackupStatus(
+                        `Verified backup created (${manifest.files.length} attachment(s), sha256 ${manifest.db_sha256.slice(0, 12)})`,
+                      );
+                    }
+                  } catch (err) {
+                    setVaultError(formatApiError(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Create Verified Backup...
+              </button>
+            )}
             <button
               type="button"
               className="btn-secondary"
@@ -135,6 +171,7 @@ export function VaultModal() {
               {busy ? "Opening..." : "Open / Create Vault"}
             </button>
           </div>
+          {backupStatus && <p className="workspace-meta">{backupStatus}</p>}
         </form>
       </div>
     </div>

@@ -376,6 +376,15 @@ export interface ReviewDueItem {
   source: string | null;
 }
 
+export interface BackupManifest {
+  format_version: number;
+  created_at: string;
+  schema_version: number;
+  db_sha256: string;
+  db_size: number;
+  files: Array<{ relative_path: string; sha256: string; size: number }>;
+}
+
 export interface CreateEntityInput {
   type: EntityType;
   title: string;
@@ -807,4 +816,9 @@ export async function metricListValues(
 export async function reviewsDue(): Promise<ReviewDueItem[]> {
   requireTauri();
   return invoke<ReviewDueItem[]>("reviews_due");
+}
+
+export async function backupCreateVerified(backupDir: string): Promise<BackupManifest> {
+  requireTauri();
+  return invoke<BackupManifest>("backup_create_verified", { backupDir });
 }

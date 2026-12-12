@@ -1,16 +1,18 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
+use crate::db::migrations::LATEST_SCHEMA_VERSION;
 use crate::db::Vault;
 use crate::error::{DomainError, DomainResult};
 use crate::model::{
-    now_utc_rfc3339, Entity, EntityType, JsonSnapshot, Relation, RelationType, TaskDetails,
-    VaultInfo,
+    now_utc_rfc3339, BackupFileEntry, BackupManifest, Entity, EntityType, JsonSnapshot, Relation,
+    RelationType, TaskDetails, VaultInfo,
 };
 use crate::service::entity::sync_fts_entity;
 
@@ -495,4 +497,176 @@ pub fn restore_json_snapshot<P: AsRef<Path>>(
 
     tx.commit()?;
     vault.info()
+}
+
+fn sha256_file(path: &Path) -> DomainResult<(String, u64)> {
+    let bytes = fs::read(path)?;
+    let size = bytes.len() as u64;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    Ok((format!("{:x}", hasher.finalize()), size))
+}
+
+fn validate_safe_rel_path(rel_str: &str) -> DomainResult<PathBuf> {
+    if rel_str.is_empty() || rel_str.contains('\\') {
+        return Err(DomainError::Forbidden(format!(
+            "unsafe relative backup path '{rel_str}'"
+        )));
+    }
+    let p = Path::new(rel_str);
+    for comp in p.components() {
+        match comp {
+            Component::Normal(_) => {}
+            _ => {
+                return Err(DomainError::Forbidden(format!(
+                    "path traversal is forbidden in backup manifest: '{rel_str}'"
+                )));
+            }
+        }
+    }
+    Ok(p.to_path_buf())
+}
+
+pub fn create_verified_backup<P: AsRef<Path>>(
+    vault: &Vault,
+    backup_dir: P,
+) -> DomainResult<BackupManifest> {
+    let dest_dir = backup_dir.as_ref();
+    if dest_dir.as_os_str().is_empty() {
+        return Err(DomainError::Validation(
+            "backup directory must not be empty".to_string(),
+        ));
+    }
+    let manifest_path = dest_dir.join("manifest.json");
+    if manifest_path.exists() {
+        return Err(DomainError::Conflict(format!(
+            "backup manifest already exists at {}",
+            manifest_path.display()
+        )));
+    }
+
+    fs::create_dir_all(dest_dir)?;
+    let dest_db = dest_dir.join("nei.db");
+    backup_sqlite(vault, &dest_db)?;
+    let (db_sha256, db_size) = sha256_file(&dest_db)?;
+
+    let dest_attachments = dest_dir.join("attachments");
+    fs::create_dir_all(&dest_attachments)?;
+
+    let mut files = Vec::new();
+    if vault.attachments_dir().is_dir() {
+        let mut entries: Vec<_> = fs::read_dir(vault.attachments_dir())?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_file())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            let file_name = entry.file_name();
+            let file_name_str = file_name.to_string_lossy().to_string();
+            let target_file = dest_attachments.join(&file_name);
+            fs::copy(entry.path(), &target_file)?;
+            let (sha, size) = sha256_file(&target_file)?;
+            files.push(BackupFileEntry {
+                relative_path: file_name_str,
+                sha256: sha,
+                size,
+            });
+        }
+    }
+
+    let manifest = BackupManifest {
+        format_version: 1,
+        created_at: now_utc_rfc3339(),
+        schema_version: vault.schema_version()?,
+        db_sha256,
+        db_size,
+        files,
+    };
+
+    fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+    Ok(manifest)
+}
+
+pub fn verify_and_restore_backup<P: AsRef<Path>, Q: AsRef<Path>>(
+    backup_dir: P,
+    staging_target_dir: Q,
+) -> DomainResult<VaultInfo> {
+    let src_dir = backup_dir.as_ref();
+    let dst_dir = staging_target_dir.as_ref();
+
+    let manifest_path = src_dir.join("manifest.json");
+    if !manifest_path.is_file() {
+        return Err(DomainError::NotFound(format!(
+            "backup manifest not found at {}",
+            manifest_path.display()
+        )));
+    }
+
+    let manifest: BackupManifest = serde_json::from_str(&fs::read_to_string(&manifest_path)?)?;
+    if manifest.schema_version > LATEST_SCHEMA_VERSION {
+        return Err(DomainError::Validation(format!(
+            "backup schema_version {} is newer than supported version {}",
+            manifest.schema_version, LATEST_SCHEMA_VERSION
+        )));
+    }
+
+    if dst_dir.join("nei.db").exists() {
+        return Err(DomainError::Conflict(format!(
+            "restore target already contains nei.db: {}",
+            dst_dir.display()
+        )));
+    }
+
+    let src_db = src_dir.join("nei.db");
+    if !src_db.is_file() {
+        return Err(DomainError::NotFound("backup nei.db missing".to_string()));
+    }
+    let (actual_db_sha, actual_db_size) = sha256_file(&src_db)?;
+    if actual_db_sha != manifest.db_sha256 || actual_db_size != manifest.db_size {
+        return Err(DomainError::Validation(
+            "backup nei.db checksum or size mismatch (file may be corrupted)".to_string(),
+        ));
+    }
+
+    let src_attachments = src_dir.join("attachments");
+    let mut verified_files = Vec::with_capacity(manifest.files.len());
+    for f in &manifest.files {
+        let rel = validate_safe_rel_path(&f.relative_path)?;
+        let src_file = src_attachments.join(&rel);
+        if !src_file.is_file() {
+            return Err(DomainError::NotFound(format!(
+                "backup attachment missing: {}",
+                f.relative_path
+            )));
+        }
+        let (actual_sha, actual_size) = sha256_file(&src_file)?;
+        if actual_sha != f.sha256 || actual_size != f.size {
+            return Err(DomainError::Validation(format!(
+                "backup attachment checksum mismatch for '{}'",
+                f.relative_path
+            )));
+        }
+        verified_files.push((rel, src_file));
+    }
+
+    fs::create_dir_all(dst_dir)?;
+    let dst_attachments = dst_dir.join("attachments");
+    fs::create_dir_all(&dst_attachments)?;
+
+    fs::copy(&src_db, dst_dir.join("nei.db"))?;
+    for (rel, src_file) in verified_files {
+        fs::copy(&src_file, dst_attachments.join(rel))?;
+    }
+
+    let restored = Vault::open_existing(dst_dir)?;
+    let conn = restored.connect()?;
+    let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if integrity != "ok" {
+        return Err(DomainError::Validation(format!(
+            "restored database failed PRAGMA integrity_check: {integrity}"
+        )));
+    }
+
+    restored.info()
 }

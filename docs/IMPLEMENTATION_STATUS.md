@@ -1,6 +1,6 @@
 # NEI v4 — Implementation Status
 
-> **Current Phase:** Stage 7 — Hardening & Release (next)
+> **Current Phase:** Stages 0–7 Complete
 > **Rule:** Never mark an item done until implemented and verified.
 
 ## Stage Checklist (`AGENTS.md` §7)
@@ -66,6 +66,17 @@
 ---
 
 ## Verification Commands & Results
+
+### Stage 7 Verification
+- `cargo test --workspace -- --nocapture`: passed (**21 passed, 0 failed** across `nei-cli` unit: 1, `cli_and_mcp`: 1, `nei-core` unit: 1, `stage1_core`: 6, `stage2_graph`: 2, `stage3_today`: 1, `stage4_knowledge`: 4, `stage5_agent`: 1, `stage6_extensions`: 1, `stage7_hardening`: 3).
+- 10k/30k synthetic benchmark (`stage7_hardening::synthetic_benchmark_10k_entities_30k_relations`, unoptimized debug build): `setup_ms=727 global_200_ms=47 focus_200_ms=6 fts_search_ms=7 today_ms=127`.
+- `pnpm typecheck`: passed (exit 0).
+- `pnpm lint`: passed (0 errors, 0 warnings, exit 0).
+- `pnpm test` (`vitest run`): passed (**15 passed, 0 failed** across 6 suites).
+- `pnpm build` (`tsc -b && vite build`): passed (exit 0).
+- `pnpm tauri build`: passed (`target/release/nei-desktop.exe`, `target/release/bundle/msi/NEI_0.1.0_x64_en-US.msi` 5.18 MiB, `target/release/bundle/nsis/NEI_0.1.0_x64-setup.exe` 3.81 MiB).
+- `cargo build --release -p nei-cli`: passed (`target/release/nei-cli.exe`).
+- Release desktop launch smoke test (`.\target\release\nei-desktop.exe`): launched and remained running (`RELEASE_DESKTOP_SMOKE_ALIVE=True`).
 
 ### Stage 6 Verification
 - `cargo test --workspace`: passed (`nei-cli`: 1/1, `cli_and_mcp`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, `stage4_knowledge`: 4/4, `stage5_agent`: 1/1, `stage6_extensions`: 1/1, total 18 passed, 0 failed).
@@ -139,8 +150,9 @@
 
 ## Known Blockers / Limitations
 
-- No Stage 6 blockers. Stage 7 covers verifiable backup/restore archives, crash/migration recovery, 10k/30k synthetic performance benchmarks, Windows installer build & smoke test, and final documentation.
+- **Undo/Redo:** Full separate redo stack is not implemented; undo creates a reverse `change_set` that can itself be undone while it remains the latest edit.
+- **UI & Installer Execution:** Frontend tests run under Vitest + jsdom with mocked Tauri IPC, and `nei-desktop.exe` (debug & release) was verified via launch smoke tests; automated WebView2 UI driving and running the `.msi`/`.exe` installer inside a clean Windows VM were not executed.
 
 ## Next Stage
 
-Proceed to **Stage 7 — Hardening and Release**: implement verifiable backup archive + staged restore, run 10k entity / 30k relation benchmarks, audit offline/keyboard/security boundaries, build Windows installer, and finalize `README.md`.
+All planned stages (0–7) are complete and verified. Ready for real-world local vault usage and optional future enhancements.

@@ -792,6 +792,23 @@ pub struct ReviewDueItem {
     pub source: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupFileEntry {
+    pub relative_path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupManifest {
+    pub format_version: u32,
+    pub created_at: String,
+    pub schema_version: i64,
+    pub db_sha256: String,
+    pub db_size: u64,
+    pub files: Vec<BackupFileEntry>,
+}
+
 pub fn validate_title(title: &str) -> DomainResult<String> {
     let trimmed = title.trim();
     if trimmed.is_empty() {

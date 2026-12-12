@@ -8,8 +8,8 @@ use nei_core::service::{
     relation, search, settings, task_engine, timeline, today, workspace,
 };
 use nei_core::{
-    Actor, ApiError, AttachmentRecord, AvailableTaskItem, BacklinkItem, CanvasPosition,
-    CanvasPositionInput, ChangeSetRecord, CreateEntityInput, CreateRelationInput,
+    Actor, ApiError, AttachmentRecord, AvailableTaskItem, BacklinkItem, BackupManifest,
+    CanvasPosition, CanvasPositionInput, ChangeSetRecord, CreateEntityInput, CreateRelationInput,
     CreateWorkspaceInput, DocumentRecord, DomainError, Entity, EntityFilter, EntityWithDetails,
     ErrorCode, GraphQueryInput, GraphQueryResult, HabitOccurrence, ImportPreview, ImportReport,
     JsonSnapshot, MetricValueRecord, ProjectNextAction, ProjectOverview, ProposalOperation,
@@ -572,4 +572,21 @@ pub fn metric_list_values(
 #[tauri::command]
 pub fn reviews_due(state: State<'_, AppState>) -> Result<Vec<ReviewDueItem>, ApiError> {
     state.with_vault(|v| extensions::list_reviews_due(v, Utc::now()))
+}
+
+#[tauri::command]
+pub fn backup_create_verified(
+    state: State<'_, AppState>,
+    backup_dir: String,
+) -> Result<BackupManifest, ApiError> {
+    state.with_vault(|v| backup::create_verified_backup(v, Path::new(&backup_dir)))
+}
+
+#[tauri::command]
+pub fn backup_restore_verified(
+    backup_dir: String,
+    staging_target_dir: String,
+) -> Result<VaultInfo, ApiError> {
+    backup::verify_and_restore_backup(Path::new(&backup_dir), Path::new(&staging_target_dir))
+        .map_err(|e| e.to_api_error())
 }
