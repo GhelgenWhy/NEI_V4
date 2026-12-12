@@ -133,7 +133,10 @@ fn obsidian_import_is_idempotent_detects_conflicts_and_restores_cleanly() {
     let snapshot = backup::export_json_snapshot(&vault).unwrap();
     let restore_dir = TempDir::new().unwrap();
     let restored_info = backup::restore_json_snapshot(&snapshot, restore_dir.path()).unwrap();
-    assert_eq!(restored_info.schema_version, 1);
+    assert_eq!(
+        restored_info.schema_version,
+        nei_core::db::migrations::LATEST_SCHEMA_VERSION
+    );
 
     let restored_vault = Vault::open_existing(restore_dir.path()).unwrap();
     let search_hit = search::search_vault(

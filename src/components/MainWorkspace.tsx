@@ -6,6 +6,7 @@ import { InboxView } from "./views/InboxView";
 import { ArchiveView } from "./views/ArchiveView";
 import { KnowledgeView } from "./views/KnowledgeView";
 import { TimelineView } from "./views/TimelineView";
+import { SkillsView } from "./views/SkillsView";
 
 export function MainWorkspace() {
   const activeSection = useUiStore((s) => s.activeSection);
@@ -62,6 +63,8 @@ export function MainWorkspace() {
         <TimelineView />
       ) : activeSection === "knowledge" ? (
         <KnowledgeView />
+      ) : activeSection === "skills" ? (
+        <SkillsView />
       ) : activeSection === "archive" ? (
         <ArchiveView />
       ) : (

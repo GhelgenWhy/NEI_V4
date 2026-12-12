@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::DomainResult;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 1;
+pub const LATEST_SCHEMA_VERSION: i64 = 2;
 
 struct Migration {
     version: i64,
@@ -10,10 +10,11 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "001_initial_schema",
-    sql: r#"
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "001_initial_schema",
+        sql: r#"
 CREATE TABLE IF NOT EXISTS entities (
     id TEXT PRIMARY KEY NOT NULL,
     type TEXT NOT NULL,
@@ -137,7 +138,35 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_entities USING fts5(
     markdown
 );
 "#,
-}];
+    },
+    Migration {
+        version: 2,
+        name: "002_stage6_extensions",
+        sql: r#"
+CREATE TABLE IF NOT EXISTS habit_occurrences (
+    id TEXT PRIMARY KEY NOT NULL,
+    habit_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    occurred_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(habit_id, occurred_date)
+);
+
+CREATE TABLE IF NOT EXISTS metric_values (
+    id TEXT PRIMARY KEY NOT NULL,
+    metric_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    value REAL NOT NULL,
+    recorded_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_metric_values_metric_time
+    ON metric_values(metric_id, recorded_at);
+"#,
+    },
+];
 
 pub fn apply_migrations(conn: &mut Connection) -> DomainResult<i64> {
     conn.execute_batch(

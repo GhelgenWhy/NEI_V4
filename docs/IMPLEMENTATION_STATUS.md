@@ -1,6 +1,6 @@
 # NEI v4 — Implementation Status
 
-> **Current Phase:** Stage 6 — Full Personal Knowledge Base Extensions (next)
+> **Current Phase:** Stage 7 — Hardening & Release (next)
 > **Rule:** Never mark an item done until implemented and verified.
 
 ## Stage Checklist (`AGENTS.md` §7)
@@ -49,11 +49,11 @@
 - [x] Daily audit ingest agent prompt template & concurrency/stale-revision tests (`docs/AGENT_PROTOCOL.md`, `crates/nei-core/tests/stage5_agent.rs`, `crates/nei-cli/tests/cli_and_mcp.rs`, `src/components/ProposalsModal.test.tsx`)
 
 ### Stage 6 — Full Personal Knowledge Base Extensions
-- [ ] Skills workspace (`unknown` / `familiar` / `understood` / `applied` / `independent`) with evidence links and assessment dates
-- [ ] Habit recurrence and occurrence logs (no infinite missed backlog)
-- [ ] Metrics with units, timestamps, sources, values, and history charts
-- [ ] Decisions & constraints with sources, freshness dates, and review reminders
-- [ ] People/resources, custom properties, retrospective proposal import (no personal data in git/fixtures)
+- [x] Skills workspace (`unknown` / `familiar` / `understood` / `applied` / `independent`) with evidence links and assessment dates (`crates/nei-core/src/service/extensions.rs`, `src/components/views/SkillsView.tsx`)
+- [x] Habit recurrence and occurrence logs without infinite missed backlog (`habit_occurrences` table via Migration 2)
+- [x] Metrics with units, timestamps, sources, values, and history sparkline charts (`metric_values` table via Migration 2)
+- [x] Decisions & constraints with sources, freshness dates, and review reminders (`reviews_due`)
+- [x] People/resources, custom properties, retrospective proposal support (no real personal data in git/fixtures) (`crates/nei-core/tests/stage6_extensions.rs`, `src/components/views/SkillsView.test.tsx`)
 
 ### Stage 7 — Hardening & Release
 - [ ] Verifiable backup/restore archive (manifest, schema version, SHA-256 checksums, staged restore)
@@ -66,6 +66,15 @@
 ---
 
 ## Verification Commands & Results
+
+### Stage 6 Verification
+- `cargo test --workspace`: passed (`nei-cli`: 1/1, `cli_and_mcp`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, `stage4_knowledge`: 4/4, `stage5_agent`: 1/1, `stage6_extensions`: 1/1, total 18 passed, 0 failed).
+- `cargo build --manifest-path src-tauri/Cargo.toml`: passed (exit 0).
+- `pnpm typecheck`: passed (exit 0).
+- `pnpm lint`: passed (0 errors, 0 warnings, exit 0).
+- `pnpm test` (`vitest run`): passed (`SkillsView.test.tsx`: 1/1, `ProposalsModal.test.tsx`: 1/1, `App.test.tsx`: 5/5, `ExecutionViews.test.tsx`: 2/2, `KnowledgeViews.test.tsx`: 3/3, `GraphWorkspace.test.tsx`: 3/3, total 15 passed).
+- `pnpm build` (`tsc -b && vite build`): passed (exit 0).
+- Desktop launch smoke test (`.\target\debug\nei-desktop.exe`): launched and remained running (`DESKTOP_SMOKE_ALIVE=True`).
 
 ### Stage 5 Verification
 - `cargo test --workspace`: passed (`nei-cli`: 1/1, `cli_and_mcp`: 1/1, `nei-core` unit: 1/1, `stage1_core`: 6/6, `stage2_graph`: 2/2, `stage3_today`: 1/1, `stage4_knowledge`: 4/4, `stage5_agent`: 1/1, total 17 passed, 0 failed).
@@ -130,8 +139,8 @@
 
 ## Known Blockers / Limitations
 
-- No Stage 5 blockers. Stage 6 implements Skills levels & evidence, Habits occurrences, Metrics values/charts, Decisions/Constraints review reminders, and People/Resources.
+- No Stage 6 blockers. Stage 7 covers verifiable backup/restore archives, crash/migration recovery, 10k/30k synthetic performance benchmarks, Windows installer build & smoke test, and final documentation.
 
 ## Next Stage
 
-Proceed to **Stage 6 — Full Personal Knowledge Base Extensions**: add Migration 2 (`habit_occurrences`, `metric_values`), `extensions.rs`, `SkillsView.tsx`, and tests.
+Proceed to **Stage 7 — Hardening and Release**: implement verifiable backup archive + staged restore, run 10k entity / 30k relation benchmarks, audit offline/keyboard/security boundaries, build Windows installer, and finalize `README.md`.

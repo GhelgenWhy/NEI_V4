@@ -243,6 +243,36 @@ pub fn export_json_snapshot(vault: &Vault) -> DomainResult<JsonSnapshot> {
         },
     )?;
 
+    let habit_occurrences = query_json_rows(
+        &tx,
+        "SELECT id, habit_id, occurred_date, status, note, created_at FROM habit_occurrences ORDER BY rowid ASC",
+        |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "habit_id": r.get::<_, String>(1)?,
+                "occurred_date": r.get::<_, String>(2)?,
+                "status": r.get::<_, String>(3)?,
+                "note": r.get::<_, Option<String>>(4)?,
+                "created_at": r.get::<_, String>(5)?,
+            }))
+        },
+    )?;
+
+    let metric_values = query_json_rows(
+        &tx,
+        "SELECT id, metric_id, value, recorded_at, source, note FROM metric_values ORDER BY rowid ASC",
+        |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "metric_id": r.get::<_, String>(1)?,
+                "value": r.get::<_, f64>(2)?,
+                "recorded_at": r.get::<_, String>(3)?,
+                "source": r.get::<_, String>(4)?,
+                "note": r.get::<_, Option<String>>(5)?,
+            }))
+        },
+    )?;
+
     tx.commit()?;
 
     Ok(JsonSnapshot {
@@ -260,6 +290,8 @@ pub fn export_json_snapshot(vault: &Vault) -> DomainResult<JsonSnapshot> {
         change_log,
         proposals,
         settings,
+        habit_occurrences,
+        metric_values,
     })
 }
 
@@ -421,6 +453,38 @@ pub fn restore_json_snapshot<P: AsRef<Path>>(
             tx.execute(
                 "INSERT INTO settings (key, value_json) VALUES (?1, ?2)",
                 params![key, val],
+            )?;
+        }
+    }
+
+    for ho in &snapshot.habit_occurrences {
+        let id = ho.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let hid = ho.get("habit_id").and_then(|v| v.as_str()).unwrap_or("");
+        let od = ho.get("occurred_date").and_then(|v| v.as_str()).unwrap_or("");
+        let st = ho.get("status").and_then(|v| v.as_str()).unwrap_or("done");
+        let note = ho.get("note").and_then(|v| v.as_str());
+        let cat = ho.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
+        if !id.is_empty() && !hid.is_empty() {
+            tx.execute(
+                "INSERT INTO habit_occurrences (id, habit_id, occurred_date, status, note, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, hid, od, st, note, cat],
+            )?;
+        }
+    }
+
+    for mv in &snapshot.metric_values {
+        let id = mv.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let mid = mv.get("metric_id").and_then(|v| v.as_str()).unwrap_or("");
+        let val = mv.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let rat = mv.get("recorded_at").and_then(|v| v.as_str()).unwrap_or("");
+        let src = mv.get("source").and_then(|v| v.as_str()).unwrap_or("manual");
+        let note = mv.get("note").and_then(|v| v.as_str());
+        if !id.is_empty() && !mid.is_empty() {
+            tx.execute(
+                "INSERT INTO metric_values (id, metric_id, value, recorded_at, source, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, mid, val, rat, src, note],
             )?;
         }
     }

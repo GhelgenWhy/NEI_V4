@@ -337,12 +337,52 @@ export interface ProposalPreview {
   conflict_count: number;
 }
 
+export type SkillLevel =
+  | "unknown"
+  | "familiar"
+  | "understood"
+  | "applied"
+  | "independent";
+
+export interface SkillOverviewItem {
+  skill: Entity;
+  level: SkillLevel;
+  assessed_at: string | null;
+  evidence: Entity[];
+}
+
+export interface HabitOccurrence {
+  id: string;
+  habit_id: string;
+  occurred_date: string;
+  status: string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface MetricValueRecord {
+  id: string;
+  metric_id: string;
+  value: number;
+  recorded_at: string;
+  source: string;
+  note: string | null;
+}
+
+export interface ReviewDueItem {
+  entity: Entity;
+  review_at: string | null;
+  valid_until: string | null;
+  source: string | null;
+}
+
 export interface CreateEntityInput {
   type: EntityType;
   title: string;
   description?: string;
   status?: string;
   priority?: number | null;
+  properties_json?: Record<string, unknown>;
   task_details?: {
     due_date?: string | null;
     waiting_reason?: string | null;
@@ -689,4 +729,82 @@ export async function proposalApply(
 export async function proposalReject(proposalId: string): Promise<ProposalRecord> {
   requireTauri();
   return invoke<ProposalRecord>("proposal_reject", { proposalId });
+}
+
+export async function skillsOverview(): Promise<SkillOverviewItem[]> {
+  requireTauri();
+  return invoke<SkillOverviewItem[]>("skills_overview");
+}
+
+export async function skillUpdateAssessment(
+  skillId: string,
+  level: SkillLevel,
+  expectedRevision: number,
+  assessedAt?: string,
+): Promise<SkillOverviewItem> {
+  requireTauri();
+  return invoke<SkillOverviewItem>("skill_update_assessment", {
+    skillId,
+    level,
+    assessedAt: assessedAt ?? null,
+    expectedRevision,
+  });
+}
+
+export async function habitRecordOccurrence(
+  habitId: string,
+  occurredDate: string,
+  status: "done" | "skipped",
+  note?: string,
+): Promise<HabitOccurrence> {
+  requireTauri();
+  return invoke<HabitOccurrence>("habit_record_occurrence", {
+    habitId,
+    occurredDate,
+    status,
+    note: note ?? null,
+  });
+}
+
+export async function habitListOccurrences(
+  habitId: string,
+  limit?: number,
+): Promise<HabitOccurrence[]> {
+  requireTauri();
+  return invoke<HabitOccurrence[]>("habit_list_occurrences", {
+    habitId,
+    limit: limit ?? null,
+  });
+}
+
+export async function metricRecordValue(
+  metricId: string,
+  value: number,
+  source?: string,
+  note?: string,
+): Promise<MetricValueRecord> {
+  requireTauri();
+  return invoke<MetricValueRecord>("metric_record_value", {
+    metricId,
+    value,
+    recordedAt: null,
+    source: source ?? null,
+    note: note ?? null,
+  });
+}
+
+export async function metricListValues(
+  metricId: string,
+  limit?: number,
+): Promise<MetricValueRecord[]> {
+  requireTauri();
+  return invoke<MetricValueRecord[]>("metric_list_values", {
+    metricId,
+    limit: limit ?? null,
+  });
+}
+
+export async function reviewsDue(): Promise<ReviewDueItem[]> {
+  requireTauri();
+  return invoke<ReviewDueItem[]>("reviews_due");
 }

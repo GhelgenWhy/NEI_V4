@@ -32,7 +32,10 @@ fn migrations_and_fts5_are_operational() {
     let dir = TempDir::new().unwrap();
     let vault = Vault::open_or_create(dir.path()).unwrap();
 
-    assert_eq!(vault.schema_version().unwrap(), 1);
+    assert_eq!(
+        vault.schema_version().unwrap(),
+        nei_core::db::migrations::LATEST_SCHEMA_VERSION
+    );
 
     let created = entity::create_entity(
         &vault,
@@ -566,7 +569,10 @@ fn deterministic_next_action_and_backup_snapshot_work() {
 
     // JSON snapshot export
     let snapshot = backup::export_json_snapshot(&vault).unwrap();
-    assert_eq!(snapshot.schema_version, 1);
+    assert_eq!(
+        snapshot.schema_version,
+        nei_core::db::migrations::LATEST_SCHEMA_VERSION
+    );
     assert_eq!(snapshot.entities.len(), 3);
     assert_eq!(snapshot.relations.len(), 2);
 

@@ -1,0 +1,136 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "../../App";
+import { useUiStore } from "../../state/uiStore";
+import * as tauriApi from "../../api/tauri";
+
+vi.mock("../../api/tauri", async () => {
+  const actual = await vi.importActual<typeof import("../../api/tauri")>("../../api/tauri");
+  return {
+    ...actual,
+    getVaultStatus: vi.fn(),
+    skillsOverview: vi.fn(),
+    skillUpdateAssessment: vi.fn(),
+    entityList: vi.fn(),
+    habitListOccurrences: vi.fn(),
+    habitRecordOccurrence: vi.fn(),
+    metricListValues: vi.fn(),
+    metricRecordValue: vi.fn(),
+    reviewsDue: vi.fn(),
+  };
+});
+
+const mocked = vi.mocked(tauriApi);
+
+describe("Stage 6 Skills and Personal KB Extensions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    useUiStore.setState({
+      activeSection: "skills",
+      theme: "dark",
+      leftOpen: true,
+      leftWidth: 220,
+      rightOpen: true,
+      rightWidth: 320,
+      commandPaletteOpen: false,
+      quickCaptureOpen: false,
+      proposalsModalOpen: false,
+      pendingProposalsCount: 0,
+      vaultModalOpen: false,
+      vaultInfo: {
+        path: "D:\\TestVault",
+        db_path: "D:\\TestVault\\nei.db",
+        schema_version: 2,
+        db_revision: 10,
+      },
+      vaultError: null,
+      selectedEntityId: null,
+      activeWorkspaceId: "default-global",
+      focusRootId: null,
+      focusLabel: null,
+      graphNavStack: [],
+      pendingRestoreViewport: null,
+      dataVersion: 0,
+    });
+
+    mocked.getVaultStatus.mockResolvedValue({
+      path: "D:\\TestVault",
+      db_path: "D:\\TestVault\\nei.db",
+      schema_version: 2,
+      db_revision: 10,
+    });
+    mocked.skillsOverview.mockResolvedValue([
+      {
+        skill: {
+          id: "sk-1",
+          type: "skill",
+          title: "State management",
+          description: "",
+          status: "active",
+          priority: null,
+          properties_json: { level: "familiar" },
+          created_at: "2026-12-12T00:00:00Z",
+          updated_at: "2026-12-12T00:00:00Z",
+          archived_at: null,
+          revision: 1,
+        },
+        level: "familiar",
+        assessed_at: "2026-12-12T00:00:00Z",
+        evidence: [
+          {
+            id: "log-1",
+            type: "log",
+            title: "Built Zustand store",
+            description: "",
+            status: "active",
+            priority: null,
+            properties_json: {},
+            created_at: "2026-12-12T00:00:00Z",
+            updated_at: "2026-12-12T00:00:00Z",
+            archived_at: null,
+            revision: 1,
+          },
+        ],
+      },
+    ]);
+    mocked.skillUpdateAssessment.mockResolvedValue({
+      skill: {
+        id: "sk-1",
+        type: "skill",
+        title: "State management",
+        description: "",
+        status: "active",
+        priority: null,
+        properties_json: { level: "applied" },
+        created_at: "2026-12-12T00:00:00Z",
+        updated_at: "2026-12-12T01:00:00Z",
+        archived_at: null,
+        revision: 2,
+      },
+      level: "applied",
+      assessed_at: "2026-12-12T01:00:00Z",
+      evidence: [],
+    });
+    mocked.entityList.mockResolvedValue([]);
+    mocked.habitListOccurrences.mockResolvedValue([]);
+    mocked.metricListValues.mockResolvedValue([]);
+    mocked.reviewsDue.mockResolvedValue([]);
+  });
+
+  it("renders skills with evidence links and updates assessment level", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByText("State management")).toBeInTheDocument();
+    expect(screen.getByText(/Built Zustand store/)).toBeInTheDocument();
+
+    const select = screen.getByLabelText("Skill level for State management");
+    await user.selectOptions(select, "applied");
+
+    await waitFor(() => {
+      expect(mocked.skillUpdateAssessment).toHaveBeenCalledWith("sk-1", "applied", 1);
+    });
+  });
+});

@@ -4,18 +4,19 @@ use std::sync::Mutex;
 
 use chrono::Utc;
 use nei_core::service::{
-    attachment, backup, document, entity, graph, history, obsidian_import, proposal, relation,
-    search, settings, task_engine, timeline, today, workspace,
+    attachment, backup, document, entity, extensions, graph, history, obsidian_import, proposal,
+    relation, search, settings, task_engine, timeline, today, workspace,
 };
 use nei_core::{
     Actor, ApiError, AttachmentRecord, AvailableTaskItem, BacklinkItem, CanvasPosition,
     CanvasPositionInput, ChangeSetRecord, CreateEntityInput, CreateRelationInput,
     CreateWorkspaceInput, DocumentRecord, DomainError, Entity, EntityFilter, EntityWithDetails,
-    ErrorCode, GraphQueryInput, GraphQueryResult, ImportPreview, ImportReport, JsonSnapshot,
-    ProjectNextAction, ProjectOverview, ProposalOperation, ProposalPreview, ProposalRecord,
-    Relation, RelationFilter, SearchInput, SearchResult, TaskStatus, TaskTransitionResult,
-    TimelineFilter, TimelineItem, TodaySummary, UpdateEntityInput, UpdateWorkspaceInput, Vault,
-    VaultInfo, Workspace, WorkspaceWithPositions,
+    ErrorCode, GraphQueryInput, GraphQueryResult, HabitOccurrence, ImportPreview, ImportReport,
+    JsonSnapshot, MetricValueRecord, ProjectNextAction, ProjectOverview, ProposalOperation,
+    ProposalPreview, ProposalRecord, Relation, RelationFilter, ReviewDueItem, SearchInput,
+    SearchResult, SkillLevel, SkillOverviewItem, TaskStatus, TaskTransitionResult, TimelineFilter,
+    TimelineItem, TodaySummary, UpdateEntityInput, UpdateWorkspaceInput, Vault, VaultInfo,
+    Workspace, WorkspaceWithPositions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -481,4 +482,94 @@ pub fn proposal_reject(
     proposal_id: String,
 ) -> Result<ProposalRecord, ApiError> {
     state.with_vault(|v| proposal::reject_proposal(v, &proposal_id, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn skills_overview(state: State<'_, AppState>) -> Result<Vec<SkillOverviewItem>, ApiError> {
+    state.with_vault(extensions::list_skills_overview)
+}
+
+#[tauri::command]
+pub fn skill_update_assessment(
+    state: State<'_, AppState>,
+    skill_id: String,
+    level: SkillLevel,
+    assessed_at: Option<String>,
+    expected_revision: i64,
+) -> Result<SkillOverviewItem, ApiError> {
+    state.with_vault(|v| {
+        extensions::update_skill_assessment(
+            v,
+            &skill_id,
+            level,
+            assessed_at.as_deref(),
+            expected_revision,
+            &Actor::user(),
+        )
+    })
+}
+
+#[tauri::command]
+pub fn habit_record_occurrence(
+    state: State<'_, AppState>,
+    habit_id: String,
+    occurred_date: String,
+    status: String,
+    note: Option<String>,
+) -> Result<HabitOccurrence, ApiError> {
+    state.with_vault(|v| {
+        extensions::record_habit_occurrence(
+            v,
+            &habit_id,
+            &occurred_date,
+            &status,
+            note.as_deref(),
+            &Actor::user(),
+        )
+    })
+}
+
+#[tauri::command]
+pub fn habit_list_occurrences(
+    state: State<'_, AppState>,
+    habit_id: String,
+    limit: Option<u32>,
+) -> Result<Vec<HabitOccurrence>, ApiError> {
+    state.with_vault(|v| extensions::list_habit_occurrences(v, &habit_id, limit))
+}
+
+#[tauri::command]
+pub fn metric_record_value(
+    state: State<'_, AppState>,
+    metric_id: String,
+    value: f64,
+    recorded_at: Option<String>,
+    source: Option<String>,
+    note: Option<String>,
+) -> Result<MetricValueRecord, ApiError> {
+    state.with_vault(|v| {
+        extensions::record_metric_value(
+            v,
+            &metric_id,
+            value,
+            recorded_at.as_deref(),
+            source.as_deref(),
+            note.as_deref(),
+            &Actor::user(),
+        )
+    })
+}
+
+#[tauri::command]
+pub fn metric_list_values(
+    state: State<'_, AppState>,
+    metric_id: String,
+    limit: Option<u32>,
+) -> Result<Vec<MetricValueRecord>, ApiError> {
+    state.with_vault(|v| extensions::list_metric_values(v, &metric_id, limit))
+}
+
+#[tauri::command]
+pub fn reviews_due(state: State<'_, AppState>) -> Result<Vec<ReviewDueItem>, ApiError> {
+    state.with_vault(|v| extensions::list_reviews_due(v, Utc::now()))
 }

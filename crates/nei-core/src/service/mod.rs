@@ -3,6 +3,7 @@ pub mod audit;
 pub mod backup;
 pub mod document;
 pub mod entity;
+pub mod extensions;
 pub mod graph;
 pub mod history;
 pub mod obsidian_import;

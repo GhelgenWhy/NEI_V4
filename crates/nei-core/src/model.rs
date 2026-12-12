@@ -453,6 +453,10 @@ pub struct JsonSnapshot {
     pub change_log: Vec<Value>,
     pub proposals: Vec<Value>,
     pub settings: Vec<Value>,
+    #[serde(default)]
+    pub habit_occurrences: Vec<Value>,
+    #[serde(default)]
+    pub metric_values: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -715,6 +719,77 @@ pub struct ProposalPreview {
     pub items: Vec<ProposalDiffItem>,
     pub can_apply: bool,
     pub conflict_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillLevel {
+    Unknown,
+    Familiar,
+    Understood,
+    Applied,
+    Independent,
+}
+
+impl SkillLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Familiar => "familiar",
+            Self::Understood => "understood",
+            Self::Applied => "applied",
+            Self::Independent => "independent",
+        }
+    }
+
+    pub fn parse(s: &str) -> DomainResult<Self> {
+        match s {
+            "unknown" => Ok(Self::Unknown),
+            "familiar" => Ok(Self::Familiar),
+            "understood" => Ok(Self::Understood),
+            "applied" => Ok(Self::Applied),
+            "independent" => Ok(Self::Independent),
+            _ => Err(DomainError::Validation(format!(
+                "invalid skill level '{s}'; expected unknown, familiar, understood, applied, or independent"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillOverviewItem {
+    pub skill: Entity,
+    pub level: SkillLevel,
+    pub assessed_at: Option<String>,
+    pub evidence: Vec<Entity>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HabitOccurrence {
+    pub id: String,
+    pub habit_id: String,
+    pub occurred_date: String,
+    pub status: String,
+    pub note: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricValueRecord {
+    pub id: String,
+    pub metric_id: String,
+    pub value: f64,
+    pub recorded_at: String,
+    pub source: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewDueItem {
+    pub entity: Entity,
+    pub review_at: Option<String>,
+    pub valid_until: Option<String>,
+    pub source: Option<String>,
 }
 
 pub fn validate_title(title: &str) -> DomainResult<String> {
