@@ -72,8 +72,11 @@ cargo test --workspace
 cargo build --release -p nei-cli
 pnpm tauri dev
 pnpm tauri build
+pnpm build:local
 pnpm install:local
 ```
+
+`pnpm build:local` builds both the Tauri desktop release (`pnpm tauri build --no-bundle`, which enables `custom-protocol` and embeds `dist/`) and `nei-cli.exe` (`cargo build --release -p nei-cli`). Do **not** build `nei-desktop.exe` directly with plain `cargo build --release --manifest-path src-tauri/Cargo.toml`, because omitting `custom-protocol` makes the standalone binary try to connect to `http://localhost:1420`.
 
 `pnpm install:local` copies `nei-cli.exe` and `nei-desktop.exe` to `%LOCALAPPDATA%\NEI\bin`, writes the `nei.cmd` desktop launcher (run `nei` from any new terminal to launch the desktop app detached), and adds `%LOCALAPPDATA%\NEI\bin` to the Windows User `PATH`.
 

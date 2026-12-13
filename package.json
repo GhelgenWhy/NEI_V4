@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "tauri": "tauri",
+    "build:local": "pnpm tauri build --no-bundle && cargo build --release -p nei-cli",
     "install:local": "powershell -ExecutionPolicy Bypass -File scripts/install-local.ps1"
   },
   "dependencies": {
