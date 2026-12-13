@@ -18,8 +18,7 @@ import {
   type SkillOverviewItem,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
-
-type KbTab = "skills" | "habits" | "metrics" | "decisions" | "people";
+import { useViewFiltersStore, type KbTab } from "../../state/viewFiltersStore";
 
 const SKILL_LEVELS: SkillLevel[] = [
   "unknown",
@@ -69,7 +68,8 @@ export function SkillsView() {
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
-  const [tab, setTab] = useState<KbTab>("skills");
+  const tab = useViewFiltersStore((s) => s.filters.skillsTab);
+  const setTab = useViewFiltersStore((s) => s.setSkillsTab);
   const [skills, setSkills] = useState<SkillOverviewItem[]>([]);
   const [habits, setHabits] = useState<Entity[]>([]);
   const [habitLogs, setHabitLogs] = useState<Record<string, HabitOccurrence[]>>({});

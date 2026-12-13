@@ -12,9 +12,8 @@ import {
   type ProjectOverview,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
-
-type ProjectFilterTab = "active" | "inactive" | "completed" | "all";
 
 export function ProjectsView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -24,7 +23,8 @@ export function ProjectsView() {
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const [projects, setProjects] = useState<ProjectOverview[]>([]);
-  const [filterTab, setFilterTab] = useState<ProjectFilterTab>("active");
+  const filterTab = useViewFiltersStore((s) => s.filters.projectsFilterTab);
+  const setFilterTab = useViewFiltersStore((s) => s.setProjectsFilterTab);
   const [newProjectTitle, setNewProjectTitle] = useState("");
   const [taskInputs, setTaskInputs] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

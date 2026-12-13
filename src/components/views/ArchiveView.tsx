@@ -12,16 +12,16 @@ import {
   type Entity,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
-
-type ArchiveTab = "archived" | "trash" | "deactivated";
 
 export function ArchiveView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
-  const [tab, setTab] = useState<ArchiveTab>("archived");
+  const tab = useViewFiltersStore((s) => s.filters.archiveTab);
+  const setTab = useViewFiltersStore((s) => s.setArchiveTab);
   const [archived, setArchived] = useState<Entity[]>([]);
   const [trashed, setTrashed] = useState<Entity[]>([]);
   const [deactivated, setDeactivated] = useState<Entity[]>([]);

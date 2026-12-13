@@ -84,6 +84,7 @@ interface StoredPrefs {
   leftWidth?: number;
   rightOpen?: boolean;
   rightWidth?: number;
+  activeWorkspaceId?: string;
 }
 
 function readStoredPrefs(): StoredPrefs {
@@ -176,7 +177,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   vaultInfo: null,
   vaultError: null,
   selectedEntityId: null,
-  activeWorkspaceId: "default-global",
+  activeWorkspaceId: initialPrefs.activeWorkspaceId || "default-global",
   focusRootId: null,
   focusLabel: null,
   graphNavStack: [],
@@ -196,6 +197,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       leftWidth: s.leftWidth,
       rightOpen: s.rightOpen,
       rightWidth: s.rightWidth,
+      activeWorkspaceId: s.activeWorkspaceId,
     });
   },
 
@@ -209,6 +211,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       leftWidth: s.leftWidth,
       rightOpen: s.rightOpen,
       rightWidth: s.rightWidth,
+      activeWorkspaceId: s.activeWorkspaceId,
     });
   },
 
@@ -222,6 +225,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       leftWidth: s.leftWidth,
       rightOpen: s.rightOpen,
       rightWidth: s.rightWidth,
+      activeWorkspaceId: s.activeWorkspaceId,
     });
   },
 
@@ -235,6 +239,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       leftWidth: s.leftWidth,
       rightOpen,
       rightWidth: s.rightWidth,
+      activeWorkspaceId: s.activeWorkspaceId,
     });
   },
 
@@ -248,6 +253,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       leftWidth,
       rightOpen: s.rightOpen,
       rightWidth: s.rightWidth,
+      activeWorkspaceId: s.activeWorkspaceId,
     });
   },
 
@@ -261,6 +267,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       leftWidth: s.leftWidth,
       rightOpen: s.rightOpen,
       rightWidth,
+      activeWorkspaceId: s.activeWorkspaceId,
     });
   },
 
@@ -272,13 +279,23 @@ export const useUiStore = create<UiState>((set, get) => ({
   setVaultInfo: (vaultInfo) => set({ vaultInfo }),
   setVaultError: (vaultError) => set({ vaultError }),
   setSelectedEntityId: (selectedEntityId) => set({ selectedEntityId }),
-  setActiveWorkspaceId: (activeWorkspaceId) =>
+  setActiveWorkspaceId: (activeWorkspaceId) => {
     set({
       activeWorkspaceId,
       focusRootId: null,
       focusLabel: null,
       graphNavStack: [],
-    }),
+    });
+    const s = get();
+    writeStoredPrefs({
+      theme: s.theme,
+      leftOpen: s.leftOpen,
+      leftWidth: s.leftWidth,
+      rightOpen: s.rightOpen,
+      rightWidth: s.rightWidth,
+      activeWorkspaceId,
+    });
+  },
   pushFocusGraph: (rootId, label, currentViewport) => {
     const s = get();
     set({

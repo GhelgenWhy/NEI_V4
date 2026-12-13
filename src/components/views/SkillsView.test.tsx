@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import * as tauriApi from "../../api/tauri";
 
 vi.mock("../../api/tauri", async () => {
@@ -27,6 +28,7 @@ describe("Stage 6 Skills and Personal KB Extensions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    useViewFiltersStore.getState().resetDefaults();
     useUiStore.setState({
       activeSection: "skills",
       theme: "dark",

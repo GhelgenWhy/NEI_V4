@@ -10,6 +10,7 @@ import { ProposalsModal } from "./components/ProposalsModal";
 import { dbRevision, getVaultStatus, isTauriRuntime, proposalList } from "./api/tauri";
 import { useAppearanceStore } from "./state/appearanceStore";
 import { useUiStore } from "./state/uiStore";
+import { useViewFiltersStore } from "./state/viewFiltersStore";
 import { applyAppearanceToDom } from "./theme/applyAppearance";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -27,6 +28,7 @@ export function App() {
   const theme = useUiStore((s) => s.theme);
   const appearanceConfig = useAppearanceStore((s) => s.config);
   const hydrateAppearanceFromVault = useAppearanceStore((s) => s.hydrateFromVault);
+  const hydrateViewFiltersFromVault = useViewFiltersStore((s) => s.hydrateFromVault);
   const leftOpen = useUiStore((s) => s.leftOpen);
   const rightOpen = useUiStore((s) => s.rightOpen);
   const leftWidth = useUiStore((s) => s.leftWidth);
@@ -68,7 +70,8 @@ export function App() {
 
   useEffect(() => {
     void hydrateAppearanceFromVault(Boolean(vaultPath));
-  }, [vaultPath, hydrateAppearanceFromVault]);
+    void hydrateViewFiltersFromVault(Boolean(vaultPath));
+  }, [vaultPath, hydrateAppearanceFromVault, hydrateViewFiltersFromVault]);
 
   useEffect(() => {
     void getVaultStatus()

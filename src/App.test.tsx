@@ -3,10 +3,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
 import { NAV_ITEMS, useUiStore } from "./state/uiStore";
+import { useViewFiltersStore } from "./state/viewFiltersStore";
 
 describe("NEI v4 Desktop Shell", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    useViewFiltersStore.getState().resetDefaults();
     useUiStore.setState({
       activeSection: "today",
       theme: "dark",

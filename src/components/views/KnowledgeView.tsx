@@ -40,6 +40,7 @@ import {
   type SearchResult,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityLifecycleActions } from "../EntityLifecycleActions";
 import { EntityTypeBadge } from "../EntityTypeBadge";
 import { MarkdownEditor, type MarkdownEditorHandle } from "../MarkdownEditor";
@@ -82,9 +83,50 @@ export function KnowledgeView() {
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
-  const [explorerOpen, setExplorerOpen] = useState(true);
+  const kFilters = useViewFiltersStore((s) => s.filters.knowledge);
+  const setKnowledgeFilters = useViewFiltersStore((s) => s.setKnowledgeFilters);
+
+  const explorerOpen = kFilters.explorerOpen;
+  const typeFilter = kFilters.typeFilter;
+  const editorMode = kFilters.editorMode;
+  const showProperties = kFilters.showProperties;
+  const showBacklinks = kFilters.showBacklinks;
+  const activeFolder = kFilters.activeFolder;
+  const expandedFolders = useMemo(
+    () => new Set(kFilters.expandedFolders),
+    [kFilters.expandedFolders],
+  );
+
+  const setExplorerOpen = (next: boolean) => setKnowledgeFilters({ explorerOpen: next });
+  const setTypeFilter = (next: "all" | EntityType) => setKnowledgeFilters({ typeFilter: next });
+  const setEditorMode = (next: "edit" | "split" | "preview") =>
+    setKnowledgeFilters({ editorMode: next });
+  const setShowProperties = (next: boolean | ((prev: boolean) => boolean)) => {
+    const prevVal = useViewFiltersStore.getState().filters.knowledge.showProperties;
+    setKnowledgeFilters({
+      showProperties: typeof next === "function" ? next(prevVal) : next,
+    });
+  };
+  const setShowBacklinks = (next: boolean | ((prev: boolean) => boolean)) => {
+    const prevVal = useViewFiltersStore.getState().filters.knowledge.showBacklinks;
+    setKnowledgeFilters({
+      showBacklinks: typeof next === "function" ? next(prevVal) : next,
+    });
+  };
+  const setActiveFolder = useCallback(
+    (next: string) => setKnowledgeFilters({ activeFolder: next }),
+    [setKnowledgeFilters],
+  );
+  const setExpandedFolders = useCallback(
+    (next: Set<string> | ((prev: Set<string>) => Set<string>)) => {
+      const prevSet = new Set(useViewFiltersStore.getState().filters.knowledge.expandedFolders);
+      const resolved = typeof next === "function" ? next(prevSet) : next;
+      setKnowledgeFilters({ expandedFolders: Array.from(resolved) });
+    },
+    [setKnowledgeFilters],
+  );
+
   const [query, setQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | EntityType>("all");
   const [offset, setOffset] = useState(0);
   const [searchResult, setSearchResult] = useState<SearchResult>({
     items: [],
@@ -93,10 +135,6 @@ export function KnowledgeView() {
   });
 
   const [extraFolders, setExtraFolders] = useState<string[]>(() => readExtraFolders());
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
-    () => new Set(["Knowledge", "Notes", "Resources"]),
-  );
-  const [activeFolder, setActiveFolder] = useState<string>("Knowledge");
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
 
@@ -111,9 +149,6 @@ export function KnowledgeView() {
   const [titleDraft, setTitleDraft] = useState("");
   const [doc, setDoc] = useState<DocumentRecord | null>(null);
   const [draftMarkdown, setDraftMarkdown] = useState("");
-  const [editorMode, setEditorMode] = useState<"edit" | "split" | "preview">("split");
-  const [showProperties, setShowProperties] = useState(true);
-  const [showBacklinks, setShowBacklinks] = useState(true);
   const [newTagText, setNewTagText] = useState("");
   const [folderDraft, setFolderDraft] = useState("");
   const [backlinks, setBacklinks] = useState<BacklinkItem[]>([]);

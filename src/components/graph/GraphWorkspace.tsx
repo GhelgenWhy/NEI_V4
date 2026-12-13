@@ -37,6 +37,13 @@ import {
 } from "../../api/tauri";
 import { useAppearanceStore } from "../../state/appearanceStore";
 import { useUiStore } from "../../state/uiStore";
+import {
+  DEFAULT_GRAPH_FILTERS,
+  graphWorkspaceFiltersEqual,
+  parseWorkspaceQueryFilters,
+  useViewFiltersStore,
+  type GraphWorkspaceFilters,
+} from "../../state/viewFiltersStore";
 import { getNodeDimensionsForSize } from "../../theme/applyAppearance";
 import {
   ALL_ENTITY_TYPES,
@@ -49,7 +56,6 @@ import { NeiNode, type NeiFlowNode } from "./NeiNode";
 import { computeElkLayout, type PositionedPoint } from "./layoutElk";
 import { computeOptimalHandles } from "./portSelection";
 
-const DEFAULT_GLOBAL_TYPES: EntityType[] = ["area", "goal", "project"];
 const COLLAPSED_STORAGE_KEY = "nei_v4_collapsed_groups_v1";
 
 const nodeTypes = {
@@ -227,11 +233,17 @@ function GraphCanvasInner() {
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [hiddenDrawerOpen, setHiddenDrawerOpen] = useState(false);
-  const [typeFilters, setTypeFilters] = useState<EntityType[]>(DEFAULT_GLOBAL_TYPES);
-  const [relationFilters, setRelationFilters] = useState<RelationType[]>(ALL_RELATION_TYPES);
-  const [includeArchived, setIncludeArchived] = useState(false);
-  const [showDeactivated, setShowDeactivated] = useState(false);
-  const [focusDepth, setFocusDepth] = useState<number>(2);
+  const currentWsKey = activeWorkspace?.id ?? activeWorkspaceId;
+  const graphFilters = useViewFiltersStore(
+    (s) => s.filters.graphByWorkspace[currentWsKey] ?? DEFAULT_GRAPH_FILTERS,
+  );
+  const {
+    entityTypes: typeFilters,
+    relationTypes: relationFilters,
+    includeArchived,
+    showDeactivated,
+    focusDepth,
+  } = graphFilters;
 
   const [collapsedByWs, setCollapsedByWs] = useState<Record<string, string[]>>(() =>
     readCollapsedStorage(),
@@ -258,6 +270,8 @@ function GraphCanvasInner() {
   const [connectRelType, setConnectRelType] = useState<RelationType>("relates_to");
 
   const canvasWrapRef = useRef<HTMLDivElement>(null);
+  const activeWorkspaceRef = useRef<Workspace | null>(null);
+  const hydratedWsIdRef = useRef<string | null>(null);
   const restoringViewportRef = useRef(false);
   const lastViewportBoardKeyRef = useRef<string | null>(null);
   const moveSaveTimerRef = useRef<number | null>(null);
@@ -274,6 +288,33 @@ function GraphCanvasInner() {
 
       const wsDetails = await workspaceGet(targetWsId);
       setActiveWorkspace(wsDetails.workspace);
+      activeWorkspaceRef.current = wsDetails.workspace;
+
+      let effectiveFilters: GraphWorkspaceFilters = {
+        ...DEFAULT_GRAPH_FILTERS,
+        entityTypes: typeFilters,
+        includeArchived,
+        focusDepth,
+      };
+      if (hydratedWsIdRef.current !== targetWsId) {
+        hydratedWsIdRef.current = targetWsId;
+        const stored =
+          useViewFiltersStore.getState().filters.graphByWorkspace[targetWsId] ??
+          DEFAULT_GRAPH_FILTERS;
+        const fromWs = parseWorkspaceQueryFilters(wsDetails.workspace.query_json);
+        if (Object.keys(fromWs).length > 0) {
+          const merged: GraphWorkspaceFilters = {
+            ...stored,
+            ...fromWs,
+          };
+          if (!graphWorkspaceFiltersEqual(stored, merged)) {
+            useViewFiltersStore.getState().replaceGraphFilters(targetWsId, merged);
+          }
+          effectiveFilters = merged;
+        } else {
+          effectiveFilters = stored;
+        }
+      }
 
       const posByEntity = new Map<string, CanvasPosition>();
       for (const p of wsDetails.positions) {
@@ -285,13 +326,13 @@ function GraphCanvasInner() {
       const result = await graphQuery({
         root_id: focusRootId ?? undefined,
         entity_ids: isManual ? wsDetails.positions.map((p) => p.entity_id) : undefined,
-        depth: focusRootId ? focusDepth : undefined,
+        depth: focusRootId ? effectiveFilters.focusDepth : undefined,
         entity_types: focusRootId
           ? undefined
           : isManual
             ? undefined
-            : typeFilters,
-        include_archived: includeArchived,
+            : effectiveFilters.entityTypes,
+        include_archived: effectiveFilters.includeArchived,
         limit: 300,
       });
 
@@ -367,34 +408,34 @@ function GraphCanvasInner() {
     };
   }, []);
 
-  const currentWsKey = activeWorkspace?.id ?? activeWorkspaceId;
+  const currentWsCollapsedKey = activeWorkspace?.id ?? activeWorkspaceId;
   const collapsedIds = useMemo(
-    () => new Set(collapsedByWs[currentWsKey] ?? []),
-    [collapsedByWs, currentWsKey],
+    () => new Set(collapsedByWs[currentWsCollapsedKey] ?? []),
+    [collapsedByWs, currentWsCollapsedKey],
   );
 
   const toggleGroupCollapse = useCallback(
     (entityId: string) => {
       setCollapsedByWs((prev) => {
-        const list = prev[currentWsKey] ?? [];
+        const list = prev[currentWsCollapsedKey] ?? [];
         const nextList = list.includes(entityId)
           ? list.filter((id) => id !== entityId)
           : [...list, entityId];
-        const next = { ...prev, [currentWsKey]: nextList };
+        const next = { ...prev, [currentWsCollapsedKey]: nextList };
         writeCollapsedStorage(next);
         return next;
       });
     },
-    [currentWsKey],
+    [currentWsCollapsedKey],
   );
 
   const expandAllGroups = useCallback(() => {
     setCollapsedByWs((prev) => {
-      const next = { ...prev, [currentWsKey]: [] };
+      const next = { ...prev, [currentWsCollapsedKey]: [] };
       writeCollapsedStorage(next);
       return next;
     });
-  }, [currentWsKey]);
+  }, [currentWsCollapsedKey]);
 
   const hiddenEntityIds = useMemo<string[]>(() => {
     const raw = activeWorkspace?.query_json?.hidden_entity_ids;
@@ -799,17 +840,47 @@ function GraphCanvasInner() {
     }
   };
 
+  const updateAndPersistGraphFilters = useCallback(
+    (patch: Partial<GraphWorkspaceFilters>) => {
+      const ws = activeWorkspaceRef.current;
+      const wsId = ws?.id ?? activeWorkspaceId;
+      const prev =
+        useViewFiltersStore.getState().filters.graphByWorkspace[wsId] ??
+        DEFAULT_GRAPH_FILTERS;
+      const next: GraphWorkspaceFilters = { ...prev, ...patch };
+      useViewFiltersStore.getState().replaceGraphFilters(wsId, next);
+      if (!ws) return;
+      const nextQuery = {
+        ...(ws.query_json ?? {}),
+        entity_types: next.entityTypes,
+        relation_types: next.relationTypes,
+        include_archived: next.includeArchived,
+        show_deactivated: next.showDeactivated,
+        focus_depth: next.focusDepth,
+      };
+      void workspaceUpdate(ws.id, { query_json: nextQuery })
+        .then((updated) => {
+          setActiveWorkspace(updated);
+          activeWorkspaceRef.current = updated;
+        })
+        .catch((err) => setErrorMsg(formatApiError(err)));
+    },
+    [activeWorkspaceId],
+  );
+
   const handleHideSelected = async () => {
-    if (!activeWorkspace || !selectedEntityId) return;
+    const ws = activeWorkspaceRef.current ?? activeWorkspace;
+    if (!ws || !selectedEntityId) return;
     if (hiddenEntityIds.includes(selectedEntityId)) return;
     try {
       const nextHidden = [...hiddenEntityIds, selectedEntityId];
       const nextQuery = {
-        ...(activeWorkspace.query_json ?? {}),
+        ...(ws.query_json ?? {}),
         hidden_entity_ids: nextHidden,
       };
-      const updated = await workspaceUpdate(activeWorkspace.id, { query_json: nextQuery });
+      const updated = await workspaceUpdate(ws.id, { query_json: nextQuery });
       setActiveWorkspace(updated);
+      activeWorkspaceRef.current = updated;
       setSelectedEntityId(null);
     } catch (err) {
       setErrorMsg(formatApiError(err));
@@ -817,15 +888,17 @@ function GraphCanvasInner() {
   };
 
   const handleUnhideEntity = async (entityId: string) => {
-    if (!activeWorkspace) return;
+    const ws = activeWorkspaceRef.current ?? activeWorkspace;
+    if (!ws) return;
     try {
       const nextHidden = hiddenEntityIds.filter((id) => id !== entityId);
       const nextQuery = {
-        ...(activeWorkspace.query_json ?? {}),
+        ...(ws.query_json ?? {}),
         hidden_entity_ids: nextHidden,
       };
-      const updated = await workspaceUpdate(activeWorkspace.id, { query_json: nextQuery });
+      const updated = await workspaceUpdate(ws.id, { query_json: nextQuery });
       setActiveWorkspace(updated);
+      activeWorkspaceRef.current = updated;
       if (nextHidden.length === 0) {
         setHiddenDrawerOpen(false);
       }
@@ -835,14 +908,16 @@ function GraphCanvasInner() {
   };
 
   const handleUnhideAll = async () => {
-    if (!activeWorkspace) return;
+    const ws = activeWorkspaceRef.current ?? activeWorkspace;
+    if (!ws) return;
     try {
       const nextQuery = {
-        ...(activeWorkspace.query_json ?? {}),
+        ...(ws.query_json ?? {}),
         hidden_entity_ids: [],
       };
-      const updated = await workspaceUpdate(activeWorkspace.id, { query_json: nextQuery });
+      const updated = await workspaceUpdate(ws.id, { query_json: nextQuery });
       setActiveWorkspace(updated);
+      activeWorkspaceRef.current = updated;
       setHiddenDrawerOpen(false);
     } catch (err) {
       setErrorMsg(formatApiError(err));
@@ -863,15 +938,17 @@ function GraphCanvasInner() {
   };
 
   const toggleTypeFilter = (t: EntityType) => {
-    setTypeFilters((prev) =>
-      prev.includes(t) ? prev.filter((item) => item !== t) : [...prev, t],
-    );
+    const next = typeFilters.includes(t)
+      ? typeFilters.filter((item) => item !== t)
+      : [...typeFilters, t];
+    updateAndPersistGraphFilters({ entityTypes: next });
   };
 
   const toggleRelationFilter = (rt: RelationType) => {
-    setRelationFilters((prev) =>
-      prev.includes(rt) ? prev.filter((item) => item !== rt) : [...prev, rt],
-    );
+    const next = relationFilters.includes(rt)
+      ? relationFilters.filter((item) => item !== rt)
+      : [...relationFilters, rt];
+    updateAndPersistGraphFilters({ relationTypes: next });
   };
 
   const selectedNode = useMemo(
@@ -925,7 +1002,9 @@ function GraphCanvasInner() {
               <select
                 className="graph-select"
                 value={focusDepth}
-                onChange={(e) => setFocusDepth(Number(e.target.value))}
+                onChange={(e) =>
+                  updateAndPersistGraphFilters({ focusDepth: Number(e.target.value) })
+                }
                 aria-label="Focus depth"
               >
                 <option value={1}>Depth 1</option>
@@ -1100,14 +1179,14 @@ function GraphCanvasInner() {
             <button
               type="button"
               className="graph-filter-mini-btn"
-              onClick={() => setRelationFilters(ALL_RELATION_TYPES)}
+              onClick={() => updateAndPersistGraphFilters({ relationTypes: ALL_RELATION_TYPES })}
             >
               All
             </button>
             <button
               type="button"
               className="graph-filter-mini-btn"
-              onClick={() => setRelationFilters([])}
+              onClick={() => updateAndPersistGraphFilters({ relationTypes: [] })}
             >
               None
             </button>
@@ -1131,7 +1210,9 @@ function GraphCanvasInner() {
               <input
                 type="checkbox"
                 checked={includeArchived}
-                onChange={(e) => setIncludeArchived(e.target.checked)}
+                onChange={(e) =>
+                  updateAndPersistGraphFilters({ includeArchived: e.target.checked })
+                }
               />
               <span>Include archived</span>
             </label>
@@ -1140,10 +1221,20 @@ function GraphCanvasInner() {
               <input
                 type="checkbox"
                 checked={showDeactivated}
-                onChange={(e) => setShowDeactivated(e.target.checked)}
+                onChange={(e) =>
+                  updateAndPersistGraphFilters({ showDeactivated: e.target.checked })
+                }
               />
               <span>Show deactivated</span>
             </label>
+
+            <button
+              type="button"
+              className="graph-filter-mini-btn"
+              onClick={() => updateAndPersistGraphFilters(DEFAULT_GRAPH_FILTERS)}
+            >
+              Reset filters
+            </button>
           </div>
         </div>
       )}

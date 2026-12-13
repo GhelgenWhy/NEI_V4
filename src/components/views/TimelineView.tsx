@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { formatApiError, timelineQuery, type TimelineItem } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
 
 export function TimelineView() {
@@ -8,9 +9,12 @@ export function TimelineView() {
   const selectedEntityId = useUiStore((s) => s.selectedEntityId);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
 
-  const [kindFilter, setKindFilter] = useState<"all" | "historical_log" | "scheduled_event">("all");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
+  const timelineFilters = useViewFiltersStore((s) => s.filters.timeline);
+  const setTimelineFilters = useViewFiltersStore((s) => s.setTimelineFilters);
+  const { kindFilter, fromDate, toDate } = timelineFilters;
+  const setKindFilter = (kf: typeof kindFilter) => setTimelineFilters({ kindFilter: kf });
+  const setFromDate = (val: string) => setTimelineFilters({ fromDate: val });
+  const setToDate = (val: string) => setTimelineFilters({ toDate: val });
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 

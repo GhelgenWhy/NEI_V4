@@ -5,6 +5,7 @@ import { App } from "../../App";
 import { sanitizeMarkdownHtml } from "../MarkdownEditor";
 import { buildKnowledgeTree, resolveEntityFolder } from "./knowledgeTree";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import * as tauriApi from "../../api/tauri";
 
 vi.mock("../../api/tauri", async () => {
@@ -54,6 +55,7 @@ describe("Stage 4 Knowledge, Search, Timeline, and Sanitization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    useViewFiltersStore.getState().resetDefaults();
     useUiStore.setState({
       activeSection: "knowledge",
       theme: "dark",

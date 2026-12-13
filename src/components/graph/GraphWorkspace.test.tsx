@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { useAppearanceStore } from "../../state/appearanceStore";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import * as tauriApi from "../../api/tauri";
 
 vi.mock("../../api/tauri", async () => {
@@ -67,6 +68,7 @@ describe("GraphWorkspace and Live Inspector", () => {
     vi.clearAllMocks();
     window.localStorage.clear();
     useAppearanceStore.getState().resetAllDefaults();
+    useViewFiltersStore.getState().resetDefaults();
     useUiStore.setState({
       activeSection: "graph",
       theme: "dark",
@@ -377,5 +379,66 @@ describe("GraphWorkspace and Live Inspector", () => {
         }),
       );
     });
+  });
+
+  it("persists graph entity, relation, and deactivated filters across unmount and workspace query_json", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<App />);
+
+    await screen.findByTestId("graph-node-proj-1");
+
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const filterBar = screen.getByLabelText("Graph filters");
+
+    const taskCheckbox = Array.from(filterBar.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "task")
+      ?.querySelector("input") as HTMLInputElement;
+    const deactivatedCheckbox = Array.from(filterBar.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "Show deactivated")
+      ?.querySelector("input") as HTMLInputElement;
+    const containsCheckbox = Array.from(filterBar.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "contains")
+      ?.querySelector("input") as HTMLInputElement;
+
+    expect(taskCheckbox.checked).toBe(false);
+    expect(deactivatedCheckbox.checked).toBe(false);
+    expect(containsCheckbox.checked).toBe(true);
+
+    await user.click(taskCheckbox);
+    await user.click(deactivatedCheckbox);
+    await user.click(containsCheckbox);
+
+    await waitFor(() => {
+      expect(mocked.workspaceUpdate).toHaveBeenLastCalledWith(
+        "default-global",
+        expect.objectContaining({
+          query_json: expect.objectContaining({
+            entity_types: expect.arrayContaining(["area", "goal", "project", "task"]),
+            show_deactivated: true,
+          }),
+        }),
+      );
+    });
+
+    // Unmount and remount App: persisted graph filters must still be active
+    unmount();
+    render(<App />);
+    await screen.findByTestId("graph-node-proj-1");
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const filterBarAfter = screen.getByLabelText("Graph filters");
+
+    const taskAfter = Array.from(filterBarAfter.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "task")
+      ?.querySelector("input") as HTMLInputElement;
+    const deactivatedAfter = Array.from(filterBarAfter.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "Show deactivated")
+      ?.querySelector("input") as HTMLInputElement;
+    const containsAfter = Array.from(filterBarAfter.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "contains")
+      ?.querySelector("input") as HTMLInputElement;
+
+    expect(taskAfter.checked).toBe(true);
+    expect(deactivatedAfter.checked).toBe(true);
+    expect(containsAfter.checked).toBe(false);
   });
 });

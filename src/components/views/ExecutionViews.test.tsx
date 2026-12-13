@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import * as tauriApi from "../../api/tauri";
 
 vi.mock("../../api/tauri", async () => {
@@ -126,6 +127,7 @@ describe("Stage 3 Execution Views", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    useViewFiltersStore.getState().resetDefaults();
     useUiStore.setState({
       activeSection: "today",
       theme: "dark",
@@ -419,5 +421,39 @@ describe("Stage 3 Execution Views", () => {
     await waitFor(() => {
       expect(mocked.entityDeletePermanently).toHaveBeenCalledWith("trash-1", 2);
     });
+  });
+
+  it("persists filter tabs in Today, Projects, and Archive across navigation and remounts", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<App />);
+
+    // Select Waiting tab in Today
+    await user.click(await screen.findByRole("tab", { name: /Waiting \(/i }));
+    expect(useViewFiltersStore.getState().filters.todayFilter).toBe("waiting");
+
+    // Select Completed tab in Projects
+    await user.click(screen.getByRole("button", { name: /Projects/i }));
+    await user.click(await screen.findByRole("tab", { name: /Completed \(/i }));
+    expect(useViewFiltersStore.getState().filters.projectsFilterTab).toBe("completed");
+
+    // Select Trash tab in Archive
+    const sidebarNav = screen.getByRole("complementary", { name: "Primary navigation" });
+    await user.click(within(sidebarNav).getByRole("button", { name: /Archive/i }));
+    await user.click(await screen.findByRole("tab", { name: /Trash \(/i }));
+    expect(useViewFiltersStore.getState().filters.archiveTab).toBe("trash");
+
+    // Unmount and remount App: persisted tabs must still be selected
+    unmount();
+    render(<App />);
+    const trashTabAfter = await screen.findByRole("tab", { name: /Trash \(/i });
+    expect(trashTabAfter).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("button", { name: /Projects/i }));
+    const completedTabAfter = await screen.findByRole("tab", { name: /Completed \(/i });
+    expect(completedTabAfter).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("button", { name: /Today/i }));
+    const waitingTabAfter = await screen.findByRole("tab", { name: /Waiting \(/i });
+    expect(waitingTabAfter).toHaveAttribute("aria-selected", "true");
   });
 });

@@ -9,16 +9,8 @@ import {
   type TodaySummary,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { useViewFiltersStore, type TodayFilter } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
-
-type TodayFilter =
-  | "overview"
-  | "ready"
-  | "blocked"
-  | "waiting"
-  | "overdue"
-  | "scheduled"
-  | "done";
 
 function localDateIso(): string {
   const d = new Date();
@@ -38,7 +30,8 @@ export function TodayView() {
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const [summary, setSummary] = useState<TodaySummary | null>(null);
-  const [filter, setFilter] = useState<TodayFilter>("overview");
+  const filter = useViewFiltersStore((s) => s.filters.todayFilter);
+  const setFilter = useViewFiltersStore((s) => s.setTodayFilter);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
 
