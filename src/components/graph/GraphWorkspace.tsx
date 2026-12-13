@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
+  ConnectionMode,
   Controls,
   MarkerType,
   ReactFlow,
@@ -32,86 +33,142 @@ import {
   type RelationType,
   type Workspace,
 } from "../../api/tauri";
+import { useAppearanceStore } from "../../state/appearanceStore";
 import { useUiStore } from "../../state/uiStore";
+import { getNodeDimensionsForSize } from "../../theme/applyAppearance";
+import {
+  ALL_ENTITY_TYPES,
+  ALL_RELATION_TYPES,
+  type AppearanceConfig,
+  type EdgeStyle,
+  type LayoutDirection,
+} from "../../theme/appearanceTypes";
 import { NeiNode, type NeiFlowNode } from "./NeiNode";
 import { computeElkLayout, type PositionedPoint } from "./layoutElk";
-
-const ALL_ENTITY_TYPES: EntityType[] = [
-  "area",
-  "goal",
-  "project",
-  "task",
-  "skill",
-  "knowledge",
-  "note",
-  "resource",
-  "event",
-  "log",
-  "decision",
-  "person",
-  "habit",
-  "metric",
-  "constraint",
-];
+import { computeOptimalHandles } from "./portSelection";
 
 const DEFAULT_GLOBAL_TYPES: EntityType[] = ["area", "goal", "project"];
-
-const ALL_RELATION_TYPES: RelationType[] = [
-  "contains",
-  "contributes_to",
-  "depends_on",
-  "relates_to",
-  "requires",
-  "uses",
-  "evidence_for",
-  "recorded_in",
-  "decided_by",
-  "constrained_by",
-];
+const COLLAPSED_STORAGE_KEY = "nei_v4_collapsed_groups_v1";
 
 const nodeTypes = {
   neiNode: NeiNode,
 };
 
-function buildFlowEdge(rel: Relation): Edge {
-  const isDepends = rel.type === "depends_on";
+function readCollapsedStorage(): Record<string, string[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, string[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCollapsedStorage(map: Record<string, string[]>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function edgeTypeFromStyle(style: EdgeStyle): "default" | "straight" | "smoothstep" {
+  if (style === "straight") return "straight";
+  if (style === "orthogonal") return "smoothstep";
+  return "default";
+}
+
+function buildFlowEdge(
+  rel: Relation,
+  appearance: AppearanceConfig,
+  nodeMap: Map<string, NeiFlowNode>,
+  highlightState: "normal" | "highlighted" | "dimmed",
+): Edge {
   const isRelates = rel.type === "relates_to";
   const isConstraint = rel.type === "constrained_by";
+  const isDepends = rel.type === "depends_on";
+  const strokeColor = appearance.edge.colors[rel.type] ?? appearance.palette.textMuted;
+  const baseWidth = appearance.edge.strokeWidth + (isDepends ? 0.35 : 0);
+
+  const opacity =
+    highlightState === "highlighted"
+      ? 1
+      : highlightState === "dimmed"
+        ? Math.min(0.18, appearance.edge.opacity * 0.25)
+        : appearance.edge.opacity;
+
+  const strokeWidth =
+    highlightState === "highlighted" ? baseWidth + 1.1 : baseWidth;
+
+  let sourceHandle: string | undefined;
+  let targetHandle: string | undefined;
+  if (appearance.graph.autoPortSelection) {
+    const srcNode = nodeMap.get(rel.source_id);
+    const tgtNode = nodeMap.get(rel.target_id);
+    if (srcNode && tgtNode) {
+      const fallbackDims = getNodeDimensionsForSize(
+        appearance.node.size,
+        appearance.node.density,
+      );
+      const optimal = computeOptimalHandles(
+        {
+          x: srcNode.position.x,
+          y: srcNode.position.y,
+          width: srcNode.measured?.width ?? fallbackDims.layoutWidth,
+          height: srcNode.measured?.height ?? fallbackDims.layoutHeight,
+        },
+        {
+          x: tgtNode.position.x,
+          y: tgtNode.position.y,
+          width: tgtNode.measured?.width ?? fallbackDims.layoutWidth,
+          height: tgtNode.measured?.height ?? fallbackDims.layoutHeight,
+        },
+        appearance.graph.layoutDirection,
+      );
+      sourceHandle = optimal.sourceHandle;
+      targetHandle = optimal.targetHandle;
+    }
+  }
+
+  const showLabel = appearance.edge.showLabels && highlightState !== "dimmed";
 
   return {
     id: rel.id,
     source: rel.source_id,
     target: rel.target_id,
-    label: rel.type,
-    type: "default",
+    sourceHandle,
+    targetHandle,
+    label: showLabel ? rel.type : undefined,
+    type: edgeTypeFromStyle(appearance.edge.style),
+    zIndex: highlightState === "highlighted" ? 10 : 0,
     markerEnd: isRelates
       ? undefined
       : {
           type: MarkerType.ArrowClosed,
-          width: 16,
-          height: 16,
-          color: isConstraint
-            ? "#c76d6d"
-            : isDepends
-              ? "#7896c8"
-              : "#6b7280",
+          width: 15,
+          height: 15,
+          color: strokeColor,
         },
     style: {
-      stroke: isConstraint
-        ? "#c76d6d"
-        : isDepends
-          ? "#7896c8"
-          : "#6b7280",
-      strokeWidth: isDepends ? 2 : 1.4,
+      stroke: strokeColor,
+      strokeWidth,
+      opacity,
       strokeDasharray: isRelates || isConstraint ? "5 4" : undefined,
     },
     labelStyle: {
-      fill: "#9ca3af",
+      fill:
+        highlightState === "highlighted"
+          ? appearance.palette.textPrimary
+          : appearance.palette.textSecondary,
       fontSize: 11,
+      opacity,
     },
     labelBgStyle: {
-      fill: "#1b1e22",
-      fillOpacity: 0.85,
+      fill: appearance.palette.bgPanel,
+      fillOpacity: 0.88,
     },
   };
 }
@@ -120,6 +177,10 @@ function GraphCanvasInner() {
   const rf = useReactFlow<NeiFlowNode, Edge>();
   const rfRef = useRef(rf);
   rfRef.current = rf;
+
+  const appearance = useAppearanceStore((s) => s.config);
+  const updateEdgeConfig = useAppearanceStore((s) => s.updateEdgeConfig);
+  const updateGraphConfig = useAppearanceStore((s) => s.updateGraphConfig);
 
   const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId);
   const focusRootId = useUiStore((s) => s.focusRootId);
@@ -139,13 +200,18 @@ function GraphCanvasInner() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<NeiFlowNode>([]);
-  const [edges, setEdges] = useState<Edge[]>([]);
+  const [rawRelations, setRawRelations] = useState<Relation[]>([]);
   const [positionsMap, setPositionsMap] = useState<Map<string, CanvasPosition>>(new Map());
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [typeFilters, setTypeFilters] = useState<EntityType[]>(DEFAULT_GLOBAL_TYPES);
-  const [focusDepth, setFocusDepth] = useState<number>(2);
+  const [relationFilters, setRelationFilters] = useState<RelationType[]>(ALL_RELATION_TYPES);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [focusDepth, setFocusDepth] = useState<number>(2);
+
+  const [collapsedByWs, setCollapsedByWs] = useState<Record<string, string[]>>(() =>
+    readCollapsedStorage(),
+  );
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -210,8 +276,8 @@ function GraphCanvasInner() {
           id: n.entity.id,
           type: "neiNode",
           position: {
-            x: saved ? saved.x : 80 + col * 260,
-            y: saved ? saved.y : 80 + row * 120,
+            x: saved ? saved.x : 80 + col * 280,
+            y: saved ? saved.y : 80 + row * 130,
           },
           selected: n.entity.id === selectedEntityId,
           data: {
@@ -224,7 +290,7 @@ function GraphCanvasInner() {
       });
 
       setNodes(flowNodes);
-      setEdges(result.edges.map(buildFlowEdge));
+      setRawRelations(result.edges);
 
       if (pendingRestoreViewport) {
         restoringViewportRef.current = true;
@@ -258,6 +324,192 @@ function GraphCanvasInner() {
   useEffect(() => {
     void loadGraph();
   }, [loadGraph, dataVersion]);
+
+  const currentWsKey = activeWorkspace?.id ?? activeWorkspaceId;
+  const collapsedIds = useMemo(
+    () => new Set(collapsedByWs[currentWsKey] ?? []),
+    [collapsedByWs, currentWsKey],
+  );
+
+  const toggleGroupCollapse = useCallback(
+    (entityId: string) => {
+      setCollapsedByWs((prev) => {
+        const list = prev[currentWsKey] ?? [];
+        const nextList = list.includes(entityId)
+          ? list.filter((id) => id !== entityId)
+          : [...list, entityId];
+        const next = { ...prev, [currentWsKey]: nextList };
+        writeCollapsedStorage(next);
+        return next;
+      });
+    },
+    [currentWsKey],
+  );
+
+  const expandAllGroups = useCallback(() => {
+    setCollapsedByWs((prev) => {
+      const next = { ...prev, [currentWsKey]: [] };
+      writeCollapsedStorage(next);
+      return next;
+    });
+  }, [currentWsKey]);
+
+  const {
+    visibleNodes,
+    visibleEdges,
+    activeCollapsedCount,
+  } = useMemo(() => {
+    const containsChildren = new Map<string, string[]>();
+    const containsParents = new Map<string, string[]>();
+    const presentNodeIds = new Set(nodes.map((n) => n.id));
+
+    for (const rel of rawRelations) {
+      if (
+        rel.type === "contains" &&
+        presentNodeIds.has(rel.source_id) &&
+        presentNodeIds.has(rel.target_id)
+      ) {
+        const children = containsChildren.get(rel.source_id) ?? [];
+        children.push(rel.target_id);
+        containsChildren.set(rel.source_id, children);
+
+        const parents = containsParents.get(rel.target_id) ?? [];
+        parents.push(rel.source_id);
+        containsParents.set(rel.target_id, parents);
+      }
+    }
+
+    const hiddenNodeIds = new Set<string>();
+    const hiddenCounts = new Map<string, number>();
+
+    if (collapsedIds.size > 0) {
+      // Iterative fixed-point propagation respecting multi-parent containment:
+      // a child is hidden only if it has >=1 parent and ALL parents are collapsed or hidden.
+      const queue: string[] = [];
+      for (const collapsedId of collapsedIds) {
+        if (!presentNodeIds.has(collapsedId)) continue;
+        for (const childId of containsChildren.get(collapsedId) ?? []) {
+          queue.push(childId);
+        }
+      }
+
+      const visitedCheck = new Set<string>();
+      while (queue.length > 0) {
+        const candidateId = queue.shift()!;
+        if (visitedCheck.has(candidateId) || hiddenNodeIds.has(candidateId)) continue;
+        const parents = containsParents.get(candidateId) ?? [];
+        if (parents.length === 0) continue;
+
+        const allParentsBlockVisibility = parents.every(
+          (pid) => collapsedIds.has(pid) || hiddenNodeIds.has(pid),
+        );
+        if (allParentsBlockVisibility) {
+          hiddenNodeIds.add(candidateId);
+          visitedCheck.add(candidateId);
+          for (const grandChild of containsChildren.get(candidateId) ?? []) {
+            queue.push(grandChild);
+          }
+        }
+      }
+
+      for (const collapsedId of collapsedIds) {
+        if (!presentNodeIds.has(collapsedId)) continue;
+        let count = 0;
+        const seen = new Set<string>([collapsedId]);
+        const bfs = [...(containsChildren.get(collapsedId) ?? [])];
+        while (bfs.length > 0) {
+          const cur = bfs.shift()!;
+          if (seen.has(cur)) continue;
+          seen.add(cur);
+          if (hiddenNodeIds.has(cur)) {
+            count += 1;
+          }
+          for (const nextChild of containsChildren.get(cur) ?? []) {
+            bfs.push(nextChild);
+          }
+        }
+        hiddenCounts.set(collapsedId, count);
+      }
+    }
+
+    const activeRelSet = new Set(relationFilters);
+    const filteredVisibleNodes = nodes.filter((n) => !hiddenNodeIds.has(n.id));
+    const visibleIdSet = new Set(filteredVisibleNodes.map((n) => n.id));
+    const visibleNodeMap = new Map<string, NeiFlowNode>();
+    for (const n of filteredVisibleNodes) {
+      visibleNodeMap.set(n.id, n);
+    }
+
+    const filteredRelations = rawRelations.filter(
+      (rel) =>
+        activeRelSet.has(rel.type) &&
+        visibleIdSet.has(rel.source_id) &&
+        visibleIdSet.has(rel.target_id),
+    );
+
+    const hasSelectionHighlight =
+      Boolean(selectedEntityId) &&
+      visibleIdSet.has(selectedEntityId!) &&
+      appearance.edge.highlightConnected;
+
+    const highlightedNeighbors = new Set<string>();
+    const highlightedEdgeIds = new Set<string>();
+    if (hasSelectionHighlight && selectedEntityId) {
+      highlightedNeighbors.add(selectedEntityId);
+      for (const rel of filteredRelations) {
+        if (rel.source_id === selectedEntityId) {
+          highlightedEdgeIds.add(rel.id);
+          highlightedNeighbors.add(rel.target_id);
+        } else if (rel.target_id === selectedEntityId) {
+          highlightedEdgeIds.add(rel.id);
+          highlightedNeighbors.add(rel.source_id);
+        }
+      }
+    }
+
+    const enrichedNodes: NeiFlowNode[] = filteredVisibleNodes.map((n) => {
+      const directChildren = containsChildren.get(n.id) ?? [];
+      const isSelected = n.id === selectedEntityId;
+      const isNeighbor =
+        hasSelectionHighlight && !isSelected && highlightedNeighbors.has(n.id);
+      const isDimmed =
+        hasSelectionHighlight && !isSelected && !highlightedNeighbors.has(n.id);
+
+      return {
+        ...n,
+        selected: isSelected,
+        data: {
+          ...n.data,
+          childCount: directChildren.length,
+          hiddenDescendantCount: hiddenCounts.get(n.id) ?? 0,
+          isCollapsed: collapsedIds.has(n.id),
+          onToggleCollapse: toggleGroupCollapse,
+          isDimmed,
+          isHighlightedNeighbor: isNeighbor,
+        },
+      };
+    });
+
+    const builtEdges = filteredRelations.map((rel) => {
+      const state: "normal" | "highlighted" | "dimmed" = !hasSelectionHighlight
+        ? "normal"
+        : highlightedEdgeIds.has(rel.id)
+          ? "highlighted"
+          : "dimmed";
+      return buildFlowEdge(rel, appearance, visibleNodeMap, state);
+    });
+
+    let collapsedPresent = 0;
+    for (const cid of collapsedIds) {
+      if (presentNodeIds.has(cid)) collapsedPresent += 1;
+    }
+
+    return {
+      visibleNodes: enrichedNodes,
+      visibleEdges: builtEdges,
+      activeCollapsedCount: collapsedPresent,
+    };
+  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse]);
 
   const handleNodeDragStop: OnNodeDrag<NeiFlowNode> = useCallback(
     async (_event, node, draggedNodes) => {
@@ -324,11 +576,11 @@ function GraphCanvasInner() {
   };
 
   const handleAutoLayout = async () => {
-    if (!activeWorkspace || nodes.length === 0) return;
+    if (!activeWorkspace || visibleNodes.length === 0) return;
     setBusy(true);
     setErrorMsg(null);
     try {
-      const priorSnapshot: PositionedPoint[] = nodes.map((n) => ({
+      const priorSnapshot: PositionedPoint[] = visibleNodes.map((n) => ({
         entity_id: n.id,
         x: Math.round(n.position.x),
         y: Math.round(n.position.y),
@@ -337,7 +589,21 @@ function GraphCanvasInner() {
       const pinnedIds = new Set(
         priorSnapshot.filter((p) => p.pinned).map((p) => p.entity_id),
       );
-      const nextPositions = await computeElkLayout(nodes, edges, pinnedIds);
+      const dims = getNodeDimensionsForSize(
+        appearance.node.size,
+        appearance.node.density,
+      );
+      const nextPositions = await computeElkLayout(
+        visibleNodes,
+        visibleEdges,
+        pinnedIds,
+        {
+          direction: appearance.graph.layoutDirection,
+          minimizeCrossings: appearance.graph.minimizeCrossings,
+          defaultNodeWidth: dims.layoutWidth,
+          defaultNodeHeight: dims.layoutHeight,
+        },
+      );
       await workspaceSavePositions(activeWorkspace.id, nextPositions);
       setLayoutUndoStack((prev) => [...prev, priorSnapshot]);
       bumpDataVersion();
@@ -495,6 +761,12 @@ function GraphCanvasInner() {
     );
   };
 
+  const toggleRelationFilter = (rt: RelationType) => {
+    setRelationFilters((prev) =>
+      prev.includes(rt) ? prev.filter((item) => item !== rt) : [...prev, rt],
+    );
+  };
+
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedEntityId) ?? null,
     [nodes, selectedEntityId],
@@ -600,6 +872,17 @@ function GraphCanvasInner() {
             </>
           )}
 
+          {activeCollapsedCount > 0 && (
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={expandAllGroups}
+              title="Expand all collapsed groups"
+            >
+              Expand All ({activeCollapsedCount})
+            </button>
+          )}
+
           <button
             type="button"
             className="graph-btn"
@@ -609,11 +892,40 @@ function GraphCanvasInner() {
             Filter
           </button>
 
+          <select
+            className="graph-select"
+            aria-label="Edge style"
+            value={appearance.edge.style}
+            onChange={(e) =>
+              updateEdgeConfig({ style: e.target.value as EdgeStyle })
+            }
+            title="Edge routing style"
+          >
+            <option value="bezier">Bezier</option>
+            <option value="straight">Straight</option>
+            <option value="orthogonal">Orthogonal</option>
+          </select>
+
+          <select
+            className="graph-select"
+            aria-label="Layout direction"
+            value={appearance.graph.layoutDirection}
+            onChange={(e) =>
+              updateGraphConfig({
+                layoutDirection: e.target.value as LayoutDirection,
+              })
+            }
+            title="Auto layout direction"
+          >
+            <option value="horizontal">Horizontal</option>
+            <option value="vertical">Vertical</option>
+          </select>
+
           <button
             type="button"
             className="graph-btn"
             onClick={handleAutoLayout}
-            disabled={busy || nodes.length === 0}
+            disabled={busy || visibleNodes.length === 0}
           >
             Auto Layout
           </button>
@@ -634,8 +946,8 @@ function GraphCanvasInner() {
       {filterOpen && (
         <div className="graph-filter-bar" aria-label="Graph filters">
           {!focusRootId && !isManualBoard && (
-            <>
-              <span>Types:</span>
+            <div className="graph-filter-row">
+              <span className="graph-filter-heading">Entity types:</span>
               {ALL_ENTITY_TYPES.map((t) => (
                 <label key={t} className="graph-filter-chip">
                   <input
@@ -643,19 +955,58 @@ function GraphCanvasInner() {
                     checked={typeFilters.includes(t)}
                     onChange={() => toggleTypeFilter(t)}
                   />
+                  <span
+                    className="graph-filter-dot"
+                    style={{ backgroundColor: `var(--entity-${t})` }}
+                    aria-hidden="true"
+                  />
                   <span>{t}</span>
                 </label>
               ))}
-            </>
+            </div>
           )}
-          <label className="graph-filter-chip">
-            <input
-              type="checkbox"
-              checked={includeArchived}
-              onChange={(e) => setIncludeArchived(e.target.checked)}
-            />
-            <span>Include archived</span>
-          </label>
+
+          <div className="graph-filter-row">
+            <span className="graph-filter-heading">Relations:</span>
+            <button
+              type="button"
+              className="graph-filter-mini-btn"
+              onClick={() => setRelationFilters(ALL_RELATION_TYPES)}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className="graph-filter-mini-btn"
+              onClick={() => setRelationFilters([])}
+            >
+              None
+            </button>
+            {ALL_RELATION_TYPES.map((rt) => (
+              <label key={rt} className="graph-filter-chip">
+                <input
+                  type="checkbox"
+                  checked={relationFilters.includes(rt)}
+                  onChange={() => toggleRelationFilter(rt)}
+                />
+                <span
+                  className="graph-filter-dot"
+                  style={{ backgroundColor: appearance.edge.colors[rt] }}
+                  aria-hidden="true"
+                />
+                <span>{rt}</span>
+              </label>
+            ))}
+
+            <label className="graph-filter-chip">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(e) => setIncludeArchived(e.target.checked)}
+              />
+              <span>Include archived</span>
+            </label>
+          </div>
         </div>
       )}
 
@@ -674,9 +1025,10 @@ function GraphCanvasInner() {
 
       <div className="graph-canvas-wrap">
         <ReactFlow
-          nodes={nodes}
-          edges={edges}
+          nodes={visibleNodes}
+          edges={visibleEdges}
           nodeTypes={nodeTypes}
+          connectionMode={ConnectionMode.Loose}
           onNodesChange={onNodesChange}
           onNodeClick={(_e, node) => setSelectedEntityId(node.id)}
           onNodeDoubleClick={(_e, node) => {
@@ -688,12 +1040,12 @@ function GraphCanvasInner() {
           onConnect={handleConnect}
           selectionOnDrag
           multiSelectionKeyCode="Shift"
-          fitView={nodes.length > 0 && !activeWorkspace?.viewport_json}
+          fitView={visibleNodes.length > 0 && !activeWorkspace?.viewport_json}
           minZoom={0.2}
           maxZoom={2.0}
           proOptions={{ hideAttribution: true }}
         >
-          <Background gap={24} size={1} color="#2b3038" />
+          <Background gap={24} size={1} color={appearance.palette.canvasGrid} />
           <Controls showInteractive={false} />
         </ReactFlow>
 

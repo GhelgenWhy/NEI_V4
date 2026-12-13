@@ -8,7 +8,9 @@ import { VaultModal } from "./components/VaultModal";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { ProposalsModal } from "./components/ProposalsModal";
 import { dbRevision, getVaultStatus, isTauriRuntime, proposalList } from "./api/tauri";
+import { useAppearanceStore } from "./state/appearanceStore";
 import { useUiStore } from "./state/uiStore";
+import { applyAppearanceToDom } from "./theme/applyAppearance";
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -23,12 +25,17 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function App() {
   const theme = useUiStore((s) => s.theme);
+  const appearanceConfig = useAppearanceStore((s) => s.config);
+  const hydrateAppearanceFromVault = useAppearanceStore((s) => s.hydrateFromVault);
   const leftOpen = useUiStore((s) => s.leftOpen);
   const rightOpen = useUiStore((s) => s.rightOpen);
   const leftWidth = useUiStore((s) => s.leftWidth);
   const rightWidth = useUiStore((s) => s.rightWidth);
   const setLeftWidth = useUiStore((s) => s.setLeftWidth);
   const setRightWidth = useUiStore((s) => s.setRightWidth);
+  const toggleLeft = useUiStore((s) => s.toggleLeft);
+  const toggleRight = useUiStore((s) => s.toggleRight);
+  const setTheme = useUiStore((s) => s.setTheme);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
   const setProposalsModalOpen = useUiStore((s) => s.setProposalsModalOpen);
@@ -43,10 +50,25 @@ export function App() {
   const draggingSideRef = useRef<"left" | "right" | null>(null);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
+  const prevSchemeRef = useRef(appearanceConfig.colorScheme);
+
+  useEffect(() => {
+    applyAppearanceToDom(appearanceConfig);
+    if (prevSchemeRef.current !== appearanceConfig.colorScheme) {
+      prevSchemeRef.current = appearanceConfig.colorScheme;
+      if (useUiStore.getState().theme !== appearanceConfig.colorScheme) {
+        setTheme(appearanceConfig.colorScheme);
+      }
+    }
+  }, [appearanceConfig, setTheme]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    void hydrateAppearanceFromVault(Boolean(vaultPath));
+  }, [vaultPath, hydrateAppearanceFromVault]);
 
   useEffect(() => {
     void getVaultStatus()
@@ -125,6 +147,12 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setQuickCaptureOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleLeft();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+        e.preventDefault();
+        toggleRight();
       }
     };
 
@@ -136,6 +164,8 @@ export function App() {
     setProposalsModalOpen,
     setVaultModalOpen,
     setSelectedEntityId,
+    toggleLeft,
+    toggleRight,
   ]);
 
   useEffect(() => {

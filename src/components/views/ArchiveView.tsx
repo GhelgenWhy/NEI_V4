@@ -6,6 +6,7 @@ import {
   type Entity,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { EntityTypeBadge } from "../EntityTypeBadge";
 
 export function ArchiveView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -57,16 +58,21 @@ export function ArchiveView() {
       ) : (
         <ul className="entity-list">
           {archived.map((item) => (
-            <li key={item.id} className="entity-row">
+            <li
+              key={item.id}
+              className="entity-row"
+              style={{ borderLeftColor: `var(--entity-${item.type})` }}
+            >
               <div className="entity-row-main">
                 <button
                   type="button"
                   className="entity-title-btn"
                   onClick={() => setSelectedEntityId(item.id)}
                 >
-                  [{item.type}] {item.title}
+                  {item.title}
                 </button>
                 <div className="entity-meta-row">
+                  <EntityTypeBadge type={item.type} compact />
                   <span className="workspace-meta">archived {item.archived_at}</span>
                 </div>
               </div>

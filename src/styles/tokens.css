@@ -12,31 +12,95 @@
   --text-muted: #6b7280;
   --accent: #7896c8;
   --accent-text: #15171a;
+  --canvas-grid: #2b3038;
   --status-ready: #6b9e78;
   --status-blocked: #c76d6d;
   --status-waiting: #c9a35e;
   --focus-ring: #7896c8;
 
+  --entity-area: #5b8def;
+  --entity-area-tint: rgba(91, 141, 239, 0.14);
+  --entity-goal: #c99b42;
+  --entity-goal-tint: rgba(201, 155, 66, 0.14);
+  --entity-project: #4fa88f;
+  --entity-project-tint: rgba(79, 168, 143, 0.14);
+  --entity-task: #7896c8;
+  --entity-task-tint: rgba(120, 150, 200, 0.14);
+  --entity-skill: #9b7be0;
+  --entity-skill-tint: rgba(155, 123, 224, 0.14);
+  --entity-knowledge: #4ca6b8;
+  --entity-knowledge-tint: rgba(76, 166, 184, 0.14);
+  --entity-note: #94a3b8;
+  --entity-note-tint: rgba(148, 163, 184, 0.14);
+  --entity-resource: #65a3c2;
+  --entity-resource-tint: rgba(101, 163, 194, 0.14);
+  --entity-event: #d4845a;
+  --entity-event-tint: rgba(212, 132, 90, 0.14);
+  --entity-log: #7e8b9b;
+  --entity-log-tint: rgba(126, 139, 155, 0.14);
+  --entity-decision: #c47bb5;
+  --entity-decision-tint: rgba(196, 123, 181, 0.14);
+  --entity-person: #69b07f;
+  --entity-person-tint: rgba(105, 176, 127, 0.14);
+  --entity-habit: #7db364;
+  --entity-habit-tint: rgba(125, 179, 100, 0.14);
+  --entity-metric: #5ab3b0;
+  --entity-metric-tint: rgba(90, 179, 176, 0.14);
+  --entity-constraint: #cf6d6d;
+  --entity-constraint-tint: rgba(207, 109, 109, 0.14);
+
   color-scheme: dark;
 }
 
 [data-theme="light"] {
-  --bg-app: #f7f8fa;
+  --bg-app: #f5f7fa;
   --bg-panel: #ffffff;
-  --bg-elevated: #f1f3f5;
-  --bg-hover: #e9ecef;
-  --bg-active: rgba(74, 108, 168, 0.12);
-  --border-subtle: #d6dbe0;
-  --border-strong: #b6bec7;
-  --text-primary: #181a1f;
-  --text-secondary: #525866;
-  --text-muted: #767e8c;
-  --accent: #4a6ca8;
+  --bg-elevated: #eef1f5;
+  --bg-hover: #e4e9f0;
+  --bg-active: rgba(59, 102, 176, 0.12);
+  --border-subtle: #d4dbe3;
+  --border-strong: #b1bcc9;
+  --text-primary: #181c22;
+  --text-secondary: #4f5866;
+  --text-muted: #737d8c;
+  --accent: #3b66b0;
   --accent-text: #ffffff;
+  --canvas-grid: #d5dce6;
   --status-ready: #2f7a44;
   --status-blocked: #b54545;
   --status-waiting: #9a6c1f;
-  --focus-ring: #4a6ca8;
+  --focus-ring: #3b66b0;
+
+  --entity-area: #315fc4;
+  --entity-area-tint: rgba(49, 95, 196, 0.1);
+  --entity-goal: #9f6c16;
+  --entity-goal-tint: rgba(159, 108, 22, 0.1);
+  --entity-project: #1f7a62;
+  --entity-project-tint: rgba(31, 122, 98, 0.1);
+  --entity-task: #3b66b0;
+  --entity-task-tint: rgba(59, 102, 176, 0.1);
+  --entity-skill: #6e4ec4;
+  --entity-skill-tint: rgba(110, 78, 196, 0.1);
+  --entity-knowledge: #1c7b8f;
+  --entity-knowledge-tint: rgba(28, 123, 143, 0.1);
+  --entity-note: #5a6575;
+  --entity-note-tint: rgba(90, 101, 117, 0.1);
+  --entity-resource: #2d6f91;
+  --entity-resource-tint: rgba(45, 111, 145, 0.1);
+  --entity-event: #b4572c;
+  --entity-event-tint: rgba(180, 87, 44, 0.1);
+  --entity-log: #5e6875;
+  --entity-log-tint: rgba(94, 104, 117, 0.1);
+  --entity-decision: #9b488b;
+  --entity-decision-tint: rgba(155, 72, 139, 0.1);
+  --entity-person: #2d7b48;
+  --entity-person-tint: rgba(45, 123, 72, 0.1);
+  --entity-habit: #4c8032;
+  --entity-habit-tint: rgba(76, 128, 50, 0.1);
+  --entity-metric: #1f7e7b;
+  --entity-metric-tint: rgba(31, 126, 123, 0.1);
+  --entity-constraint: #b54242;
+  --entity-constraint-tint: rgba(181, 66, 66, 0.1);
 
   color-scheme: light;
 }
@@ -63,6 +127,18 @@
   --radius-lg: 8px;
 
   --topbar-height: 44px;
+
+  --node-min-width: 200px;
+  --node-max-width: 265px;
+  --node-title-size: 13px;
+  --node-meta-size: 11px;
+  --node-pad-y: 9px;
+  --node-pad-x: 12px;
+  --node-gap: 5px;
+  --node-radius: 8px;
+
+  --edge-opacity: 0.85;
+  --edge-stroke-width: 1.6px;
 }
 
 *,

@@ -25,7 +25,9 @@ import {
   type TaskStatus,
   type TransitionWarning,
 } from "../api/tauri";
+import { PanelRightClose } from "lucide-react";
 import { useUiStore } from "../state/uiStore";
+import { EntityTypeBadge } from "./EntityTypeBadge";
 
 const ENTITY_TYPES: EntityType[] = [
   "area",
@@ -109,6 +111,7 @@ export function Inspector() {
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
+  const toggleRight = useUiStore((s) => s.toggleRight);
 
   const [details, setDetails] = useState<EntityWithDetails | null>(null);
   const [relations, setRelations] = useState<Relation[]>([]);
@@ -198,6 +201,16 @@ export function Inspector() {
       >
         <div className="inspector-header">
           <h2 className="inspector-title">Inspector</h2>
+          <button
+            type="button"
+            className="icon-button"
+            style={{ height: 22, minWidth: 22, padding: "0 4px" }}
+            onClick={toggleRight}
+            aria-label="Hide inspector"
+            title="Collapse inspector (Ctrl+.)"
+          >
+            <PanelRightClose size={13} aria-hidden="true" />
+          </button>
         </div>
 
         {INSPECTOR_PLACEHOLDER_SECTIONS.map((section) => (
@@ -347,7 +360,10 @@ export function Inspector() {
       aria-label="Entity inspector"
     >
       <div className="inspector-header">
-        <h2 className="inspector-title">Inspector</h2>
+        <div className="inspector-row">
+          <h2 className="inspector-title">Inspector</h2>
+          <EntityTypeBadge type={details.type} compact />
+        </div>
         <div className="inspector-row">
           <button
             type="button"
@@ -365,6 +381,16 @@ export function Inspector() {
             aria-pressed={isPinned}
           >
             {isPinned ? "Pinned" : "Pin"}
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            style={{ height: 22, minWidth: 22, padding: "0 4px" }}
+            onClick={toggleRight}
+            aria-label="Hide inspector"
+            title="Collapse inspector (Ctrl+.)"
+          >
+            <PanelRightClose size={13} aria-hidden="true" />
           </button>
         </div>
       </div>

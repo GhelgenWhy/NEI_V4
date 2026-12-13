@@ -7,6 +7,7 @@ import { ArchiveView } from "./views/ArchiveView";
 import { KnowledgeView } from "./views/KnowledgeView";
 import { TimelineView } from "./views/TimelineView";
 import { SkillsView } from "./views/SkillsView";
+import { AppearanceView } from "./views/AppearanceView";
 
 export function MainWorkspace() {
   const activeSection = useUiStore((s) => s.activeSection);
@@ -37,7 +38,9 @@ export function MainWorkspace() {
         </span>
       </div>
 
-      {!vaultInfo ? (
+      {activeSection === "appearance" ? (
+        <AppearanceView />
+      ) : !vaultInfo ? (
         <section className="empty-state" aria-label="Empty workspace guidance">
           <h2>{current.label}</h2>
           <p>{current.description}</p>

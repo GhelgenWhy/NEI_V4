@@ -7,6 +7,7 @@ import {
   type Entity,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { EntityTypeBadge } from "../EntityTypeBadge";
 
 export function InboxView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -79,6 +80,7 @@ export function InboxView() {
             <li
               key={item.id}
               className={`entity-row ${selectedEntityId === item.id ? "is-selected" : ""}`}
+              style={{ borderLeftColor: `var(--entity-${item.type})` }}
             >
               <div className="entity-row-main">
                 <button
@@ -89,7 +91,7 @@ export function InboxView() {
                   {item.title}
                 </button>
                 <div className="entity-meta-row">
-                  <span className="status-badge">{item.type}</span>
+                  <EntityTypeBadge type={item.type} compact />
                   <span className="workspace-meta">{item.created_at}</span>
                 </div>
               </div>

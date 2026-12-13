@@ -9,6 +9,7 @@ import {
   type TodaySummary,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { EntityTypeBadge } from "../EntityTypeBadge";
 
 type TodayFilter =
   | "overview"
@@ -91,6 +92,7 @@ export function TodayView() {
       <li
         key={item.entity.id}
         className={`entity-row ${isSelected ? "is-selected" : ""}`}
+        style={{ borderLeftColor: `var(--entity-${item.entity.type})` }}
         data-testid={`today-task-${item.entity.id}`}
       >
         <div className="entity-row-main">
@@ -102,6 +104,7 @@ export function TodayView() {
             {item.entity.title}
           </button>
           <div className="entity-meta-row">
+            <EntityTypeBadge type={item.entity.type} compact />
             <span className={`status-badge state-${item.availability.state}`}>
               {item.availability.state}
             </span>
@@ -340,15 +343,22 @@ export function TodayView() {
           </div>
           <ul className="entity-list">
             {summary.inbox_items.slice(0, 5).map((item) => (
-              <li key={item.id} className="entity-row">
+              <li
+                key={item.id}
+                className="entity-row"
+                style={{ borderLeftColor: `var(--entity-${item.type})` }}
+              >
                 <div className="entity-row-main">
                   <button
                     type="button"
                     className="entity-title-btn"
                     onClick={() => setSelectedEntityId(item.id)}
                   >
-                    [{item.type}] {item.title}
+                    {item.title}
                   </button>
+                  <div className="entity-meta-row">
+                    <EntityTypeBadge type={item.type} compact />
+                  </div>
                 </div>
               </li>
             ))}

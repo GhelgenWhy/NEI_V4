@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { formatApiError, timelineQuery, type TimelineItem } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { EntityTypeBadge } from "../EntityTypeBadge";
 
 export function TimelineView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -90,6 +91,7 @@ export function TimelineView() {
             <li
               key={item.id}
               className={`entity-row ${selectedEntityId === item.entity_id ? "is-selected" : ""}`}
+              style={{ borderLeftColor: `var(--entity-${item.entity_type})` }}
             >
               <div className="entity-row-main">
                 <button
@@ -97,9 +99,10 @@ export function TimelineView() {
                   className="entity-title-btn"
                   onClick={() => setSelectedEntityId(item.entity_id)}
                 >
-                  [{item.entity_type}] {item.title}
+                  {item.title}
                 </button>
                 <div className="entity-meta-row">
+                  <EntityTypeBadge type={item.entity_type} compact />
                   <span
                     className={`status-badge ${
                       item.kind === "historical_log" ? "state-ready" : "state-waiting"

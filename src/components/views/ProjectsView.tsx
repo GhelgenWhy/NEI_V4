@@ -7,6 +7,7 @@ import {
   type ProjectOverview,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { EntityTypeBadge } from "../EntityTypeBadge";
 
 export function ProjectsView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -95,6 +96,7 @@ export function ProjectsView() {
             <li
               key={project.id}
               className={`entity-row ${selectedEntityId === project.id ? "is-selected" : ""}`}
+              style={{ borderLeftColor: `var(--entity-${project.type})` }}
             >
               <div className="entity-row-main">
                 <button
@@ -105,6 +107,7 @@ export function ProjectsView() {
                   {project.title}
                 </button>
                 <div className="entity-meta-row">
+                  <EntityTypeBadge type={project.type} compact />
                   <span className="status-badge">{project.status}</span>
                   <span className="workspace-meta">
                     {next_action.task_counts.done}/{next_action.task_counts.total} done ·{" "}

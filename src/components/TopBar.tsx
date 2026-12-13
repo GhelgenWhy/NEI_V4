@@ -1,4 +1,5 @@
 import {
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -22,6 +23,7 @@ export function TopBar() {
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
   const setProposalsModalOpen = useUiStore((s) => s.setProposalsModalOpen);
+  const setActiveSection = useUiStore((s) => s.setActiveSection);
 
   const currentNav = NAV_ITEMS.find((item) => item.id === activeSection);
   const vaultName = vaultInfo
@@ -88,9 +90,17 @@ export function TopBar() {
           Vault: {vaultName}
         </button>
 
-        <span className="workspace-meta" title="View and filter controls arrive with Graph and Execution stages">
-          View · Filter
-        </span>
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => setActiveSection("appearance")}
+          aria-pressed={activeSection === "appearance"}
+          aria-label="Theme studio"
+          title="Customize theme and layout"
+        >
+          <Palette size={15} aria-hidden="true" />
+          <span>Theme</span>
+        </button>
 
         <button
           type="button"

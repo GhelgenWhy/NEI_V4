@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
+import { useAppearanceStore } from "../../state/appearanceStore";
 import { useUiStore } from "../../state/uiStore";
 import * as tauriApi from "../../api/tauri";
 
@@ -59,6 +60,7 @@ describe("GraphWorkspace and Live Inspector", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    useAppearanceStore.getState().resetAllDefaults();
     useUiStore.setState({
       activeSection: "graph",
       theme: "dark",
@@ -263,5 +265,65 @@ describe("GraphWorkspace and Live Inspector", () => {
     await waitFor(() => {
       expect(mocked.demoSeed).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("renders 4-side handles, filters relations, collapses groups, switches edge routing, and supports vertical auto-layout", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const projNode = await screen.findByTestId("graph-node-proj-1");
+    expect(await screen.findByTestId("graph-node-task-1")).toBeInTheDocument();
+
+    // 4-side handles on node
+    const handleIds = Array.from(projNode.querySelectorAll(".react-flow__handle")).map(
+      (el) => el.getAttribute("data-handleid"),
+    );
+    expect(handleIds).toEqual(expect.arrayContaining(["top", "right", "bottom", "left"]));
+
+    // Switch edge style and layout direction in toolbar
+    const edgeStyleSelect = screen.getByLabelText("Edge style");
+    await user.selectOptions(edgeStyleSelect, "orthogonal");
+    expect(useAppearanceStore.getState().config.edge.style).toBe("orthogonal");
+
+    const layoutDirSelect = screen.getByLabelText("Layout direction");
+    await user.selectOptions(layoutDirSelect, "vertical");
+    expect(useAppearanceStore.getState().config.graph.layoutDirection).toBe("vertical");
+
+    await user.click(screen.getByRole("button", { name: "Auto Layout" }));
+    await waitFor(() => {
+      expect(mocked.workspaceSavePositions).toHaveBeenCalled();
+    });
+    const verticalPositions = mocked.workspaceSavePositions.mock.calls[0][1];
+    const savedTask = verticalPositions.find((p) => p.entity_id === "task-1");
+    expect(savedTask).toBeDefined();
+
+    // Relation filtering
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const filterBar = screen.getByLabelText("Graph filters");
+    const containsCheckbox = Array.from(filterBar.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "contains")
+      ?.querySelector("input") as HTMLInputElement;
+    expect(containsCheckbox).toBeTruthy();
+    expect(containsCheckbox.checked).toBe(true);
+    await user.click(containsCheckbox);
+    expect(containsCheckbox.checked).toBe(false);
+    await user.click(containsCheckbox);
+    expect(containsCheckbox.checked).toBe(true);
+
+    // Collapsible node group (proj-1 contains task-1)
+    const collapseBtn = projNode.querySelector(
+      'button[aria-label="Collapse group"]',
+    ) as HTMLButtonElement;
+    expect(collapseBtn).toBeTruthy();
+    await user.click(collapseBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("graph-node-task-1")).not.toBeInTheDocument();
+    });
+
+    const expandAllBtn = screen.getByRole("button", { name: /Expand All \(1\)/i });
+    await user.click(expandAllBtn);
+
+    expect(await screen.findByTestId("graph-node-task-1")).toBeInTheDocument();
   });
 });

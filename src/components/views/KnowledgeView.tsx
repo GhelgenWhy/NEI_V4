@@ -21,6 +21,7 @@ import {
   type SearchResult,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { EntityTypeBadge } from "../EntityTypeBadge";
 import { MarkdownEditor } from "../MarkdownEditor";
 
 export function KnowledgeView() {
@@ -251,6 +252,7 @@ export function KnowledgeView() {
             <li
               key={hit.entity.id}
               className={`entity-row ${selectedEntityId === hit.entity.id ? "is-selected" : ""}`}
+              style={{ borderLeftColor: `var(--entity-${hit.entity.type})` }}
             >
               <div className="entity-row-main">
                 <button
@@ -258,8 +260,11 @@ export function KnowledgeView() {
                   className="entity-title-btn"
                   onClick={() => setSelectedEntityId(hit.entity.id)}
                 >
-                  [{hit.entity.type}] {hit.entity.title}
+                  {hit.entity.title}
                 </button>
+                <div className="entity-meta-row">
+                  <EntityTypeBadge type={hit.entity.type} compact />
+                </div>
                 {hit.snippet && (
                   <div className="entity-reasons">{hit.snippet}</div>
                 )}

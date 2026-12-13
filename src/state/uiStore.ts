@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { VaultInfo, ViewportJson } from "../api/tauri";
+import { useAppearanceStore } from "./appearanceStore";
 
 export interface GraphNavEntry {
   workspaceId: string;
@@ -16,7 +17,8 @@ export type NavSection =
   | "timeline"
   | "knowledge"
   | "skills"
-  | "archive";
+  | "archive"
+  | "appearance";
 
 export type ThemeMode = "dark" | "light";
 
@@ -66,6 +68,11 @@ export const NAV_ITEMS: NavItemDef[] = [
     id: "archive",
     label: "Archive",
     description: "Archived entities preserved safely outside active views.",
+  },
+  {
+    id: "appearance",
+    label: "Appearance",
+    description: "Theme presets, color tokens, node styling, edge routing, and JSON import/export.",
   },
 ];
 
@@ -181,6 +188,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   toggleTheme: () => {
     const next: ThemeMode = get().theme === "dark" ? "light" : "dark";
     set({ theme: next });
+    useAppearanceStore.getState().syncColorScheme(next);
     const s = get();
     writeStoredPrefs({
       theme: next,
@@ -193,6 +201,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   setTheme: (theme) => {
     set({ theme });
+    useAppearanceStore.getState().syncColorScheme(theme);
     const s = get();
     writeStoredPrefs({
       theme,
