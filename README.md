@@ -72,7 +72,10 @@ cargo test --workspace
 cargo build --release -p nei-cli
 pnpm tauri dev
 pnpm tauri build
+pnpm install:local
 ```
+
+`pnpm install:local` copies `nei-cli.exe` and `nei-desktop.exe` to `%LOCALAPPDATA%\NEI\bin`, writes the `nei.cmd` desktop launcher (run `nei` from any new terminal to launch the desktop app detached), and adds `%LOCALAPPDATA%\NEI\bin` to the Windows User `PATH`.
 
 ## Synthetic Scale Benchmark (10,000 Entities / 30,000 Relations)
 

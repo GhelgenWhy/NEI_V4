@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "install:local": "powershell -ExecutionPolicy Bypass -File scripts/install-local.ps1"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
