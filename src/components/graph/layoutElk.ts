@@ -1,6 +1,8 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { Edge, Node } from "@xyflow/react";
-import type { LayoutDirection } from "../../theme/appearanceTypes";
+import type { Entity, TaskAvailability } from "../../api/tauri";
+import { getNodeDimensionsForSize } from "../../theme/applyAppearance";
+import type { LayoutDirection, NodeDensity, NodeSize } from "../../theme/appearanceTypes";
 
 export interface PositionedPoint {
   entity_id: string;
@@ -14,12 +16,106 @@ export interface ElkLayoutOptions {
   minimizeCrossings?: boolean;
   defaultNodeWidth?: number;
   defaultNodeHeight?: number;
+  nodeSize?: NodeSize;
+  nodeDensity?: NodeDensity;
+  includeNearDetails?: boolean;
 }
 
 const elk = new ELK();
 
-const DEFAULT_NODE_WIDTH = 235;
-const DEFAULT_NODE_HEIGHT = 88;
+const TITLE_FONT_PX: Record<NodeSize, number> = {
+  compact: 12,
+  medium: 13,
+  large: 14,
+};
+
+const DENSITY_PADDING: Record<NodeDensity, { py: number; px: number; gap: number }> = {
+  compact: { py: 6, px: 9, gap: 3 },
+  comfortable: { py: 9, px: 12, gap: 5 },
+  spacious: { py: 12, px: 14, gap: 7 },
+};
+
+/**
+ * Computes the worst-case (expanded / `near`-zoom) bounding box for a node
+ * so ELK Auto Layout reserves enough space even when triggered while zoomed out.
+ */
+export function estimateExpandedNodeDimensions(
+  node: Node,
+  options: ElkLayoutOptions = {},
+): { width: number; height: number } {
+  const nodeSize = options.nodeSize ?? "medium";
+  const nodeDensity = options.nodeDensity ?? "comfortable";
+  const includeNearDetails = options.includeNearDetails ?? true;
+  const dims = getNodeDimensionsForSize(nodeSize, nodeDensity);
+
+  const fallbackW = options.defaultNodeWidth ?? dims.layoutWidth;
+  const fallbackH = options.defaultNodeHeight ?? dims.layoutHeight;
+
+  const data = (node.data ?? {}) as {
+    entity?: Entity;
+    availability?: TaskAvailability | null;
+    pinned?: boolean;
+    childCount?: number;
+  };
+  const entity = data.entity;
+  if (!entity || typeof entity !== "object" || typeof entity.title !== "string") {
+    return {
+      width: Math.ceil(Math.max(node.measured?.width ?? 0, fallbackW)),
+      height: Math.ceil(Math.max(node.measured?.height ?? 0, fallbackH)),
+    };
+  }
+
+  const { py: padY, px: padX, gap } = DENSITY_PADDING[nodeDensity];
+  const titleFontPx = TITLE_FONT_PX[nodeSize];
+
+  const titleText = entity.title.trim();
+  const descText = typeof entity.description === "string" ? entity.description.trim() : "";
+  const hasDesc = includeNearDetails && descText.length > 0;
+  const childCount = typeof data.childCount === "number" ? data.childCount : 0;
+
+  const headerMinWidth = 126 + (childCount > 0 ? 36 : 0) + padX * 2;
+  const titleNaturalWidth = titleText.length * (titleFontPx * 0.62) + padX * 2 + 8;
+
+  const estimatedWidth = hasDesc
+    ? dims.maxWidth
+    : Math.max(dims.minWidth, Math.min(dims.maxWidth, Math.max(headerMinWidth, titleNaturalWidth)));
+
+  const width = Math.ceil(Math.max(node.measured?.width ?? 0, estimatedWidth));
+  const innerWidth = Math.max(120, width - padX * 2 - 4);
+
+  const charsPerTitleLine = Math.max(14, Math.floor(innerWidth / (titleFontPx * 0.62)));
+  const titleLines = Math.min(2, Math.max(1, Math.ceil(Math.max(1, titleText.length) / charsPerTitleLine)));
+  const titleHeight = titleLines * (titleFontPx * 1.35);
+
+  let descHeight = 0;
+  if (hasDesc) {
+    const charsPerDescLine = Math.max(18, Math.floor(innerWidth / (11 * 0.58)));
+    const descLines = Math.min(2, Math.max(1, Math.ceil(descText.length / charsPerDescLine)));
+    descHeight = descLines * (11 * 1.4);
+  }
+
+  let pillCount = 0;
+  if (entity.priority !== null && entity.priority !== undefined) pillCount += 1;
+  if (entity.type === "project" || entity.type === "goal" || entity.type === "area") {
+    pillCount += 1;
+  }
+  if (data.availability?.state === "blocked" && (data.availability.reasons?.length ?? 0) > 0) {
+    pillCount += 1;
+  }
+  if (data.pinned) pillCount += 1;
+
+  const metaHeight = pillCount === 0 ? 0 : pillCount >= 3 && innerWidth < 210 ? 46 : 21;
+
+  const blockCount = 2 + (hasDesc ? 1 : 0) + (metaHeight > 0 ? 1 : 0);
+  const estimatedHeight = Math.ceil(
+    2 + padY * 2 + 22 + titleHeight + descHeight + metaHeight + Math.max(0, blockCount - 1) * gap + 12,
+  );
+
+  return {
+    width,
+    height: Math.ceil(Math.max(node.measured?.height ?? 0, estimatedHeight, fallbackH)),
+  };
+}
 
 export async function computeElkLayout(
   nodes: Node[],
@@ -33,18 +129,16 @@ export async function computeElkLayout(
 
   const direction = options.direction ?? "horizontal";
   const minimizeCrossings = options.minimizeCrossings ?? true;
-  const fallbackW = options.defaultNodeWidth ?? DEFAULT_NODE_WIDTH;
-  const fallbackH = options.defaultNodeHeight ?? DEFAULT_NODE_HEIGHT;
 
   const layoutOptions: Record<string, string> = {
     "elk.algorithm": "layered",
     "elk.direction": direction === "vertical" ? "DOWN" : "RIGHT",
-    "elk.spacing.nodeNode": direction === "vertical" ? "52" : "44",
-    "elk.layered.spacing.nodeNodeBetweenLayers": direction === "vertical" ? "92" : "108",
+    "elk.spacing.nodeNode": direction === "vertical" ? "56" : "48",
+    "elk.layered.spacing.nodeNodeBetweenLayers": direction === "vertical" ? "96" : "112",
     "elk.spacing.edgeNode": "28",
     "elk.spacing.edgeEdge": "16",
     "elk.separateConnectedComponents": "true",
-    "elk.spacing.componentComponent": "72",
+    "elk.spacing.componentComponent": "84",
     "elk.edgeRouting": "ORTHOGONAL",
     "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
     "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
@@ -62,11 +156,14 @@ export async function computeElkLayout(
   const graph = {
     id: "root",
     layoutOptions,
-    children: nodes.map((node) => ({
-      id: node.id,
-      width: node.measured?.width ?? fallbackW,
-      height: node.measured?.height ?? fallbackH,
-    })),
+    children: nodes.map((node) => {
+      const dims = estimateExpandedNodeDimensions(node, options);
+      return {
+        id: node.id,
+        width: dims.width,
+        height: dims.height,
+      };
+    }),
     edges: validEdges.map((edge) => ({
       id: edge.id,
       sources: [edge.source],

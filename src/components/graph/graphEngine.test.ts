@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Edge, Node } from "@xyflow/react";
-import { computeElkLayout } from "./layoutElk";
+import { computeElkLayout, estimateExpandedNodeDimensions } from "./layoutElk";
 import { computeOptimalHandles } from "./portSelection";
+import type { Entity } from "../../api/tauri";
 
 describe("Graph Engine Geometry & Layout", () => {
   it("selects optimal handles on all four sides based on relative position and layout direction", () => {
@@ -63,5 +64,131 @@ describe("Graph Engine Geometry & Layout", () => {
     const vC = vert.find((p) => p.entity_id === "c")!;
     expect(vB.y).toBeGreaterThan(vA.y);
     expect(vC).toEqual({ entity_id: "c", x: 999, y: 777, pinned: true });
+  });
+
+  it("estimates expanded near-zoom dimensions and avoids overlap even when nodes are measured in far zoom", async () => {
+    const makeEntity = (id: string, title: string, description: string): Entity => ({
+      id,
+      type: "project",
+      title,
+      description,
+      status: "active",
+      priority: 1,
+      properties_json: {},
+      created_at: "2026-12-13T00:00:00Z",
+      updated_at: "2026-12-13T00:00:00Z",
+      archived_at: null,
+      revision: 1,
+    });
+
+    const farMeasuredNodes: Node[] = [
+      {
+        id: "root",
+        position: { x: 0, y: 0 },
+        measured: { width: 200, height: 54 },
+        data: {
+          entity: makeEntity("root", "Root Area Workspace", "Core area with detailed description"),
+          openTaskCount: 4,
+          availability: null,
+          pinned: false,
+          childCount: 3,
+        },
+      },
+      {
+        id: "n1",
+        position: { x: 0, y: 0 },
+        measured: { width: 200, height: 54 },
+        data: {
+          entity: makeEntity(
+            "n1",
+            "Very long project title that wraps across two lines inside card",
+            "Extended description explaining milestones, blockers, and technical details in near zoom",
+          ),
+          openTaskCount: 5,
+          availability: null,
+          pinned: true,
+        },
+      },
+      {
+        id: "n2",
+        position: { x: 0, y: 0 },
+        measured: { width: 200, height: 54 },
+        data: {
+          entity: makeEntity(
+            "n2",
+            "Another detailed project card with long Cyrillic title",
+            "Подробное описание проекта для проверки отсутствия наезда узлов при приближении",
+          ),
+          openTaskCount: 2,
+          availability: null,
+          pinned: false,
+        },
+      },
+      {
+        id: "n3",
+        position: { x: 0, y: 0 },
+        measured: { width: 200, height: 54 },
+        data: {
+          entity: makeEntity(
+            "n3",
+            "Third sibling card with description and meta pills",
+            "Another multi-line detail description that enlarges height at near zoom",
+          ),
+          openTaskCount: 1,
+          availability: null,
+          pinned: false,
+        },
+      },
+    ];
+
+    const expandedN1 = estimateExpandedNodeDimensions(farMeasuredNodes[1], {
+      nodeSize: "medium",
+      nodeDensity: "comfortable",
+      includeNearDetails: true,
+    });
+    expect(expandedN1.width).toBeGreaterThan(200);
+    expect(expandedN1.height).toBeGreaterThan(120);
+
+    const edges: Edge[] = [
+      { id: "e-1", source: "root", target: "n1" },
+      { id: "e-2", source: "root", target: "n2" },
+      { id: "e-3", source: "root", target: "n3" },
+    ];
+
+    for (const direction of ["horizontal", "vertical"] as const) {
+      const laidOut = await computeElkLayout(farMeasuredNodes, edges, new Set(), {
+        direction,
+        minimizeCrossings: true,
+        nodeSize: "medium",
+        nodeDensity: "comfortable",
+        includeNearDetails: true,
+      });
+
+      const rects = laidOut.map((pt) => {
+        const node = farMeasuredNodes.find((n) => n.id === pt.entity_id)!;
+        const dims = estimateExpandedNodeDimensions(node, {
+          nodeSize: "medium",
+          nodeDensity: "comfortable",
+          includeNearDetails: true,
+        });
+        return {
+          id: pt.entity_id,
+          left: pt.x,
+          top: pt.y,
+          right: pt.x + dims.width,
+          bottom: pt.y + dims.height,
+        };
+      });
+
+      for (let i = 0; i < rects.length; i += 1) {
+        for (let j = i + 1; j < rects.length; j += 1) {
+          const a = rects[i];
+          const b = rects[j];
+          const overlapsX = a.left < b.right && a.right > b.left;
+          const overlapsY = a.top < b.bottom && a.bottom > b.top;
+          expect(overlapsX && overlapsY).toBe(false);
+        }
+      }
+    }
   });
 });

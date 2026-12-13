@@ -337,6 +337,10 @@ function GraphCanvasInner() {
       });
 
       const currentSelectedId = useUiStore.getState().selectedEntityId;
+      const nodeConfig = useAppearanceStore.getState().config.node;
+      const fallbackDims = getNodeDimensionsForSize(nodeConfig.size, nodeConfig.density);
+      const gridStepX = Math.max(300, fallbackDims.maxWidth + 44);
+      const gridStepY = Math.max(170, fallbackDims.layoutHeight + 82);
       const flowNodes: NeiFlowNode[] = result.nodes.map((n, index) => {
         const saved = posByEntity.get(n.entity.id);
         const col = index % 4;
@@ -345,8 +349,8 @@ function GraphCanvasInner() {
           id: n.entity.id,
           type: "neiNode",
           position: {
-            x: saved ? saved.x : 80 + col * 280,
-            y: saved ? saved.y : 80 + row * 130,
+            x: saved ? saved.x : 80 + col * gridStepX,
+            y: saved ? saved.y : 80 + row * gridStepY,
           },
           selected: n.entity.id === currentSelectedId,
           data: {
@@ -700,6 +704,10 @@ function GraphCanvasInner() {
           minimizeCrossings: appearance.graph.minimizeCrossings,
           defaultNodeWidth: dims.layoutWidth,
           defaultNodeHeight: dims.layoutHeight,
+          nodeSize: appearance.node.size,
+          nodeDensity: appearance.node.density,
+          includeNearDetails:
+            appearance.graph.semanticZoom && appearance.node.showDescriptionAtNearZoom,
         },
       );
       await workspaceSavePositions(activeWorkspace.id, nextPositions);
