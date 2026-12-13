@@ -202,6 +202,12 @@ pub fn update_workspace(
     let tx = conn.transaction()?;
 
     let before = fetch_workspace_conn(&tx, id)?.workspace;
+    let is_viewport_only = patch.name.is_none()
+        && patch.mode.is_none()
+        && patch.root_entity_id.is_none()
+        && patch.query_json.is_none()
+        && patch.viewport_json.is_some();
+
     let new_name = match patch.name {
         Some(n) => validate_title(&n)?,
         None => before.name.clone(),
@@ -246,18 +252,20 @@ pub fn update_workspace(
     )?;
 
     let after = fetch_workspace_conn(&tx, id)?.workspace;
-    record_change_set(
-        &tx,
-        actor,
-        None,
-        &format!("Updated workspace '{}'", after.name),
-        &[ChangeEntry {
-            entity_or_relation_id: id.to_string(),
-            operation: "workspace.update".to_string(),
-            before_json: Some(serde_json::to_value(&before)?),
-            after_json: Some(serde_json::to_value(&after)?),
-        }],
-    )?;
+    if !is_viewport_only {
+        record_change_set(
+            &tx,
+            actor,
+            None,
+            &format!("Updated workspace '{}'", after.name),
+            &[ChangeEntry {
+                entity_or_relation_id: id.to_string(),
+                operation: "workspace.update".to_string(),
+                before_json: Some(serde_json::to_value(&before)?),
+                after_json: Some(serde_json::to_value(&after)?),
+            }],
+        )?;
+    }
 
     tx.commit()?;
     Ok(after)

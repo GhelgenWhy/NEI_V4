@@ -470,12 +470,60 @@ export async function entityUpdate(
   });
 }
 
+export function isEntityDeactivated(entity: Pick<Entity, "properties_json">): boolean {
+  return entity.properties_json?.deactivated === true;
+}
+
+export function isEntityTrashed(entity: Pick<Entity, "properties_json">): boolean {
+  return typeof entity.properties_json?.trashed_at === "string";
+}
+
 export async function entityArchive(
   id: string,
   expectedRevision: number,
 ): Promise<EntityWithDetails> {
   requireTauri();
   return invoke<EntityWithDetails>("entity_archive", { id, expectedRevision });
+}
+
+export async function entityDeactivate(
+  id: string,
+  expectedRevision: number,
+): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_deactivate", { id, expectedRevision });
+}
+
+export async function entityActivate(
+  id: string,
+  expectedRevision: number,
+): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_activate", { id, expectedRevision });
+}
+
+export async function entityTrash(
+  id: string,
+  expectedRevision: number,
+): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_trash", { id, expectedRevision });
+}
+
+export async function entityRestore(
+  id: string,
+  expectedRevision: number,
+): Promise<EntityWithDetails> {
+  requireTauri();
+  return invoke<EntityWithDetails>("entity_restore", { id, expectedRevision });
+}
+
+export async function entityDeletePermanently(
+  id: string,
+  expectedRevision: number,
+): Promise<void> {
+  requireTauri();
+  return invoke<void>("entity_delete_permanently", { id, expectedRevision });
 }
 
 export async function entityList(filter?: {

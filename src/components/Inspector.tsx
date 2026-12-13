@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  entityArchive,
   entityCreate,
   entityGet,
   entityList,
@@ -27,6 +26,7 @@ import {
 } from "../api/tauri";
 import { PanelRightClose } from "lucide-react";
 import { useUiStore } from "../state/uiStore";
+import { EntityLifecycleActions } from "./EntityLifecycleActions";
 import { EntityTypeBadge } from "./EntityTypeBadge";
 
 const ENTITY_TYPES: EntityType[] = [
@@ -104,6 +104,7 @@ export function Inspector() {
   const rightOpen = useUiStore((s) => s.rightOpen);
   const rightWidth = useUiStore((s) => s.rightWidth);
   const vaultInfo = useUiStore((s) => s.vaultInfo);
+  const activeSection = useUiStore((s) => s.activeSection);
   const selectedEntityId = useUiStore((s) => s.selectedEntityId);
   const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId);
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -339,20 +340,6 @@ export function Inspector() {
     }
   };
 
-  const handleArchive = async () => {
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      await entityArchive(details.id, details.revision);
-      setSelectedEntityId(null);
-      bumpDataVersion();
-    } catch (err) {
-      setErrorMsg(formatApiError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <aside
       className="inspector"
@@ -512,16 +499,29 @@ export function Inspector() {
           <button type="submit" className="btn-primary" disabled={busy}>
             {busy ? "Saving..." : "Save Changes"}
           </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={handleArchive}
-            disabled={busy}
-          >
-            Archive
-          </button>
         </div>
       </form>
+
+      <div className="inspector-section">
+        <span className="inspector-label">Lifecycle &amp; visibility</span>
+        <EntityLifecycleActions
+          entity={details}
+          workspaceId={activeWorkspaceId}
+          showHide={activeSection === "graph"}
+          onError={setErrorMsg}
+          onChanged={(action) => {
+            if (
+              action === "delete" ||
+              action === "trash" ||
+              action === "archive" ||
+              action === "hide"
+            ) {
+              setSelectedEntityId(null);
+            }
+            bumpDataVersion();
+          }}
+        />
+      </div>
 
       {details.type === "project" && (
         <div className="inspector-section">

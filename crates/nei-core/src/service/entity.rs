@@ -437,6 +437,22 @@ pub fn update_entity(
     Ok(after)
 }
 
+pub fn is_entity_deactivated(entity: &Entity) -> bool {
+    entity
+        .properties_json
+        .get("deactivated")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+pub fn is_entity_trashed(entity: &Entity) -> bool {
+    entity
+        .properties_json
+        .get("trashed_at")
+        .and_then(|v| v.as_str())
+        .is_some()
+}
+
 pub fn archive_entity(
     vault: &Vault,
     id: &str,
@@ -453,6 +469,289 @@ pub fn unarchive_entity(
     actor: &Actor,
 ) -> DomainResult<EntityWithDetails> {
     set_archived_state(vault, id, false, expected_revision, actor)
+}
+
+pub fn deactivate_entity(
+    vault: &Vault,
+    id: &str,
+    expected_revision: i64,
+    actor: &Actor,
+) -> DomainResult<EntityWithDetails> {
+    let mut conn = vault.connect()?;
+    let tx = conn.transaction()?;
+
+    let before = fetch_entity_conn(&tx, id)?;
+    if before.entity.revision != expected_revision {
+        return Err(DomainError::Conflict(format!(
+            "revision mismatch for entity '{id}': expected {expected_revision}, actual {}",
+            before.entity.revision
+        )));
+    }
+
+    let mut props = before
+        .entity
+        .properties_json
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    props.insert("deactivated".to_string(), Value::Bool(true));
+
+    let next_status = if before.entity.entity_type != EntityType::Task
+        && before.entity.status == "active"
+    {
+        "on_hold".to_string()
+    } else {
+        before.entity.status.clone()
+    };
+
+    let now = now_utc_rfc3339();
+    let new_revision = before.entity.revision + 1;
+    let props_str = serde_json::to_string(&Value::Object(props))?;
+
+    tx.execute(
+        "UPDATE entities
+         SET status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+         WHERE id = ?5",
+        params![next_status, props_str, now, new_revision, id],
+    )?;
+
+    let after = fetch_entity_conn(&tx, id)?;
+    record_change_set(
+        &tx,
+        actor,
+        None,
+        &format!("Deactivated {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
+        &[ChangeEntry {
+            entity_or_relation_id: id.to_string(),
+            operation: "entity.deactivate".to_string(),
+            before_json: Some(serde_json::to_value(&before)?),
+            after_json: Some(serde_json::to_value(&after)?),
+        }],
+    )?;
+
+    tx.commit()?;
+    Ok(after)
+}
+
+pub fn activate_entity(
+    vault: &Vault,
+    id: &str,
+    expected_revision: i64,
+    actor: &Actor,
+) -> DomainResult<EntityWithDetails> {
+    let mut conn = vault.connect()?;
+    let tx = conn.transaction()?;
+
+    let before = fetch_entity_conn(&tx, id)?;
+    if before.entity.revision != expected_revision {
+        return Err(DomainError::Conflict(format!(
+            "revision mismatch for entity '{id}': expected {expected_revision}, actual {}",
+            before.entity.revision
+        )));
+    }
+
+    let mut props = before
+        .entity
+        .properties_json
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    props.remove("deactivated");
+
+    let next_status = if before.entity.entity_type != EntityType::Task
+        && matches!(before.entity.status.as_str(), "on_hold" | "archived")
+    {
+        "active".to_string()
+    } else {
+        before.entity.status.clone()
+    };
+
+    let now = now_utc_rfc3339();
+    let new_revision = before.entity.revision + 1;
+    let props_str = serde_json::to_string(&Value::Object(props))?;
+
+    tx.execute(
+        "UPDATE entities
+         SET status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+         WHERE id = ?5",
+        params![next_status, props_str, now, new_revision, id],
+    )?;
+
+    let after = fetch_entity_conn(&tx, id)?;
+    record_change_set(
+        &tx,
+        actor,
+        None,
+        &format!("Activated {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
+        &[ChangeEntry {
+            entity_or_relation_id: id.to_string(),
+            operation: "entity.activate".to_string(),
+            before_json: Some(serde_json::to_value(&before)?),
+            after_json: Some(serde_json::to_value(&after)?),
+        }],
+    )?;
+
+    tx.commit()?;
+    Ok(after)
+}
+
+pub fn trash_entity(
+    vault: &Vault,
+    id: &str,
+    expected_revision: i64,
+    actor: &Actor,
+) -> DomainResult<EntityWithDetails> {
+    let mut conn = vault.connect()?;
+    let tx = conn.transaction()?;
+
+    let before = fetch_entity_conn(&tx, id)?;
+    if before.entity.revision != expected_revision {
+        return Err(DomainError::Conflict(format!(
+            "revision mismatch for entity '{id}': expected {expected_revision}, actual {}",
+            before.entity.revision
+        )));
+    }
+
+    let now = now_utc_rfc3339();
+    let mut props = before
+        .entity
+        .properties_json
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    props.insert("trashed_at".to_string(), Value::String(now.clone()));
+
+    let new_revision = before.entity.revision + 1;
+    let props_str = serde_json::to_string(&Value::Object(props))?;
+
+    tx.execute(
+        "UPDATE entities
+         SET archived_at = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+         WHERE id = ?5",
+        params![now, props_str, now, new_revision, id],
+    )?;
+
+    let after = fetch_entity_conn(&tx, id)?;
+    record_change_set(
+        &tx,
+        actor,
+        None,
+        &format!("Trashed {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
+        &[ChangeEntry {
+            entity_or_relation_id: id.to_string(),
+            operation: "entity.trash".to_string(),
+            before_json: Some(serde_json::to_value(&before)?),
+            after_json: Some(serde_json::to_value(&after)?),
+        }],
+    )?;
+
+    tx.commit()?;
+    Ok(after)
+}
+
+pub fn restore_entity(
+    vault: &Vault,
+    id: &str,
+    expected_revision: i64,
+    actor: &Actor,
+) -> DomainResult<EntityWithDetails> {
+    let mut conn = vault.connect()?;
+    let tx = conn.transaction()?;
+
+    let before = fetch_entity_conn(&tx, id)?;
+    if before.entity.revision != expected_revision {
+        return Err(DomainError::Conflict(format!(
+            "revision mismatch for entity '{id}': expected {expected_revision}, actual {}",
+            before.entity.revision
+        )));
+    }
+
+    let mut props = before
+        .entity
+        .properties_json
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    props.remove("trashed_at");
+    props.remove("deactivated");
+
+    let next_status = if before.entity.entity_type != EntityType::Task
+        && matches!(before.entity.status.as_str(), "archived" | "on_hold")
+    {
+        "active".to_string()
+    } else {
+        before.entity.status.clone()
+    };
+
+    let now = now_utc_rfc3339();
+    let new_revision = before.entity.revision + 1;
+    let props_str = serde_json::to_string(&Value::Object(props))?;
+
+    tx.execute(
+        "UPDATE entities
+         SET archived_at = NULL, status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+         WHERE id = ?5",
+        params![next_status, props_str, now, new_revision, id],
+    )?;
+
+    sync_fts_entity(&tx, id)?;
+    let after = fetch_entity_conn(&tx, id)?;
+    record_change_set(
+        &tx,
+        actor,
+        None,
+        &format!("Restored {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
+        &[ChangeEntry {
+            entity_or_relation_id: id.to_string(),
+            operation: "entity.restore".to_string(),
+            before_json: Some(serde_json::to_value(&before)?),
+            after_json: Some(serde_json::to_value(&after)?),
+        }],
+    )?;
+
+    tx.commit()?;
+    Ok(after)
+}
+
+pub fn delete_entity_permanently(
+    vault: &Vault,
+    id: &str,
+    expected_revision: i64,
+    actor: &Actor,
+) -> DomainResult<()> {
+    let mut conn = vault.connect()?;
+    let tx = conn.transaction()?;
+
+    let before = fetch_entity_conn(&tx, id)?;
+    if before.entity.revision != expected_revision {
+        return Err(DomainError::Conflict(format!(
+            "revision mismatch for entity '{id}': expected {expected_revision}, actual {}",
+            before.entity.revision
+        )));
+    }
+
+    tx.execute("DELETE FROM fts_entities WHERE entity_id = ?1", [id])?;
+    tx.execute("DELETE FROM entities WHERE id = ?1", [id])?;
+
+    record_change_set(
+        &tx,
+        actor,
+        None,
+        &format!(
+            "Permanently deleted {} '{}'",
+            before.entity.entity_type.as_str(),
+            before.entity.title
+        ),
+        &[ChangeEntry {
+            entity_or_relation_id: id.to_string(),
+            operation: "entity.delete_permanent".to_string(),
+            before_json: Some(serde_json::to_value(&before)?),
+            after_json: None,
+        }],
+    )?;
+
+    tx.commit()?;
+    Ok(())
 }
 
 fn set_archived_state(

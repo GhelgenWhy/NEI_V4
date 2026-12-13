@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -6,25 +6,89 @@ import { markdown } from "@codemirror/lang-markdown";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 
+export interface MarkdownEditorHandle {
+  insertSyntax: (prefix: string, suffix?: string, placeholder?: string) => void;
+}
+
 interface MarkdownEditorProps {
   value: string;
   onChange: (next: string) => void;
   mode: "edit" | "split" | "preview";
+  onWikilinkClick?: (targetTitle: string) => void;
+  onSaveShortcut?: () => void;
+  editorActionRef?: MutableRefObject<MarkdownEditorHandle | null>;
 }
 
-export function sanitizeMarkdownHtml(rawMarkdown: string): string {
-  const html = marked.parse(rawMarkdown, { async: false }) as string;
-  return DOMPurify.sanitize(html, {
-    FORBID_TAGS: ["script", "style", "iframe", "object", "embed"],
-    FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover"],
+function escapeHtmlAttr(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function renderWikilinksToButtons(rawMarkdown: string): string {
+  return rawMarkdown.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_m, target: string, alias?: string) => {
+    const cleanTarget = target.trim();
+    const label = (alias ?? target).trim();
+    return `<button type="button" class="md-wikilink" data-wikilink="${escapeHtmlAttr(cleanTarget)}">${escapeHtmlAttr(label)}</button>`;
   });
 }
 
-export function MarkdownEditor({ value, onChange, mode }: MarkdownEditorProps) {
+export function sanitizeMarkdownHtml(rawMarkdown: string): string {
+  const withWikilinks = renderWikilinksToButtons(rawMarkdown);
+  const html = marked.parse(withWikilinks, { async: false }) as string;
+  return DOMPurify.sanitize(html, {
+    FORBID_TAGS: ["script", "style", "iframe", "object", "embed"],
+    FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover"],
+    ADD_ATTR: ["data-wikilink"],
+  });
+}
+
+export function MarkdownEditor({
+  value,
+  onChange,
+  mode,
+  onWikilinkClick,
+  onSaveShortcut,
+  editorActionRef,
+}: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onSaveRef = useRef(onSaveShortcut);
+  onSaveRef.current = onSaveShortcut;
+
+  useEffect(() => {
+    if (editorActionRef) {
+      editorActionRef.current = {
+        insertSyntax: (prefix: string, suffix = "", placeholder = "") => {
+          const view = viewRef.current;
+          if (!view) {
+            onChangeRef.current(`${value}${value.endsWith("\n") || !value ? "" : "\n"}${prefix}${placeholder}${suffix}`);
+            return;
+          }
+          const sel = view.state.selection.main;
+          const selected = view.state.sliceDoc(sel.from, sel.to) || placeholder;
+          const insert = `${prefix}${selected}${suffix}`;
+          view.dispatch({
+            changes: { from: sel.from, to: sel.to, insert },
+            selection: {
+              anchor: sel.from + prefix.length,
+              head: sel.from + prefix.length + selected.length,
+            },
+          });
+          view.focus();
+        },
+      };
+    }
+    return () => {
+      if (editorActionRef) {
+        editorActionRef.current = null;
+      }
+    };
+  }, [editorActionRef, value]);
 
   useEffect(() => {
     if (mode === "preview" || !hostRef.current) {
@@ -35,7 +99,17 @@ export function MarkdownEditor({ value, onChange, mode }: MarkdownEditorProps) {
       doc: value,
       extensions: [
         history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of([
+          {
+            key: "Mod-s",
+            run: () => {
+              onSaveRef.current?.();
+              return true;
+            },
+          },
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
         markdown(),
         EditorView.lineWrapping,
         EditorView.updateListener.of((update) => {
@@ -73,6 +147,17 @@ export function MarkdownEditor({ value, onChange, mode }: MarkdownEditorProps) {
 
   const sanitizedHtml = useMemo(() => sanitizeMarkdownHtml(value), [value]);
 
+  const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    const btn = target.closest("[data-wikilink]") as HTMLElement | null;
+    const linkTitle = btn?.getAttribute("data-wikilink");
+    if (linkTitle && onWikilinkClick) {
+      e.preventDefault();
+      onWikilinkClick(linkTitle);
+    }
+  };
+
   return (
     <div className={`md-pane mode-${mode}`}>
       {mode !== "preview" && (
@@ -86,6 +171,7 @@ export function MarkdownEditor({ value, onChange, mode }: MarkdownEditorProps) {
         <div
           className="md-preview"
           aria-label="Markdown preview"
+          onClick={handlePreviewClick}
           dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
         />
       )}

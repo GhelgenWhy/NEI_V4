@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  entityActivate,
+  entityArchive,
   entityCreate,
+  entityDeactivate,
+  entityTrash,
   formatApiError,
+  isEntityDeactivated,
   projectsOverview,
   relationCreate,
   type ProjectOverview,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
+
+type ProjectFilterTab = "active" | "inactive" | "completed" | "all";
 
 export function ProjectsView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -17,6 +24,7 @@ export function ProjectsView() {
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const [projects, setProjects] = useState<ProjectOverview[]>([]);
+  const [filterTab, setFilterTab] = useState<ProjectFilterTab>("active");
   const [newProjectTitle, setNewProjectTitle] = useState("");
   const [taskInputs, setTaskInputs] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -34,6 +42,38 @@ export function ProjectsView() {
   useEffect(() => {
     void load();
   }, [load, dataVersion]);
+
+  const counts = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    let completed = 0;
+    for (const { project } of projects) {
+      if (isEntityDeactivated(project) || project.status === "on_hold") {
+        inactive += 1;
+      } else if (project.status === "completed" || project.status === "cancelled") {
+        completed += 1;
+      } else {
+        active += 1;
+      }
+    }
+    return { active, inactive, completed, all: projects.length };
+  }, [projects]);
+
+  const filteredProjects = useMemo(() => {
+    return projects.filter(({ project }) => {
+      const deact = isEntityDeactivated(project);
+      if (filterTab === "inactive") {
+        return deact || project.status === "on_hold";
+      }
+      if (filterTab === "completed") {
+        return project.status === "completed" || project.status === "cancelled";
+      }
+      if (filterTab === "active") {
+        return !deact && project.status !== "on_hold" && project.status !== "completed" && project.status !== "cancelled";
+      }
+      return true;
+    });
+  }, [projects, filterTab]);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,8 +107,54 @@ export function ProjectsView() {
     }
   };
 
+  const openProjectGraph = (id: string, title: string) => {
+    setSelectedEntityId(id);
+    pushFocusGraph(id, title, { x: 0, y: 0, zoom: 1 });
+  };
+
   return (
     <div className="view-stack">
+      <div className="view-toolbar">
+        <div className="filter-tabs" role="tablist" aria-label="Project status filter">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === "active"}
+            className={`filter-tab ${filterTab === "active" ? "is-active" : ""}`}
+            onClick={() => setFilterTab("active")}
+          >
+            Active ({counts.active})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === "inactive"}
+            className={`filter-tab ${filterTab === "inactive" ? "is-active" : ""}`}
+            onClick={() => setFilterTab("inactive")}
+          >
+            Inactive / On Hold ({counts.inactive})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === "completed"}
+            className={`filter-tab ${filterTab === "completed" ? "is-active" : ""}`}
+            onClick={() => setFilterTab("completed")}
+          >
+            Completed ({counts.completed})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === "all"}
+            className={`filter-tab ${filterTab === "all" ? "is-active" : ""}`}
+            onClick={() => setFilterTab("all")}
+          >
+            All ({counts.all})
+          </button>
+        </div>
+      </div>
+
       <form className="field-row" onSubmit={handleCreateProject}>
         <input
           className="text-input"
@@ -88,74 +174,135 @@ export function ProjectsView() {
         </p>
       )}
 
-      {projects.length === 0 ? (
-        <p className="workspace-meta">No projects yet. Create one above or in Graph.</p>
+      {filteredProjects.length === 0 ? (
+        <p className="workspace-meta">
+          {projects.length === 0
+            ? "No projects yet. Create one above or in Graph."
+            : "No projects in this filter tab."}
+        </p>
       ) : (
         <ul className="entity-list">
-          {projects.map(({ project, next_action }) => (
-            <li
-              key={project.id}
-              className={`entity-row ${selectedEntityId === project.id ? "is-selected" : ""}`}
-              style={{ borderLeftColor: `var(--entity-${project.type})` }}
-            >
-              <div className="entity-row-main">
-                <button
-                  type="button"
-                  className="entity-title-btn"
-                  onClick={() => setSelectedEntityId(project.id)}
-                >
-                  {project.title}
-                </button>
-                <div className="entity-meta-row">
-                  <EntityTypeBadge type={project.type} compact />
-                  <span className="status-badge">{project.status}</span>
-                  <span className="workspace-meta">
-                    {next_action.task_counts.done}/{next_action.task_counts.total} done ·{" "}
-                    {next_action.task_counts.ready} ready · {next_action.task_counts.blocked}{" "}
-                    blocked · {next_action.task_counts.waiting} waiting
-                  </span>
-                </div>
-                <div className="entity-reasons">
-                  Next:{" "}
-                  {next_action.task
-                    ? `${next_action.task.title} (${next_action.reason})`
-                    : next_action.reason}
-                </div>
-                <form
-                  className="field-row"
-                  style={{ marginTop: "6px" }}
-                  onSubmit={(e) => handleAddTask(project.id, e)}
-                >
-                  <input
-                    className="graph-input"
-                    style={{ flex: 1 }}
-                    placeholder={`Add task to ${project.title}...`}
-                    value={taskInputs[project.id] ?? ""}
-                    onChange={(e) =>
-                      setTaskInputs((prev) => ({
-                        ...prev,
-                        [project.id]: e.target.value,
-                      }))
-                    }
-                  />
-                  <button type="submit" className="graph-btn">
-                    + Task
+          {filteredProjects.map(({ project, next_action }) => {
+            const deact = isEntityDeactivated(project);
+            return (
+              <li
+                key={project.id}
+                className={`entity-row ${selectedEntityId === project.id ? "is-selected" : ""}`}
+                style={{ borderLeftColor: `var(--entity-${project.type})` }}
+              >
+                <div className="entity-row-main">
+                  <button
+                    type="button"
+                    className="entity-title-btn"
+                    title="Open project in Focus Graph"
+                    onClick={() => openProjectGraph(project.id, project.title)}
+                  >
+                    {project.title}
                   </button>
-                </form>
-              </div>
-              <div className="entity-row-actions">
-                <button
-                  type="button"
-                  className="graph-btn"
-                  onClick={() =>
-                    pushFocusGraph(project.id, project.title, { x: 0, y: 0, zoom: 1 })
-                  }
-                >
-                  Focus Graph
-                </button>
-              </div>
-            </li>
-          ))}
+                  <div className="entity-meta-row">
+                    <EntityTypeBadge type={project.type} compact />
+                    <span className="status-badge">
+                      {deact ? "inactive" : project.status}
+                    </span>
+                    <span className="workspace-meta">
+                      {next_action.task_counts.done}/{next_action.task_counts.total} done ·{" "}
+                      {next_action.task_counts.ready} ready · {next_action.task_counts.blocked}{" "}
+                      blocked · {next_action.task_counts.waiting} waiting
+                    </span>
+                  </div>
+                  <div className="entity-reasons">
+                    Next:{" "}
+                    {next_action.task
+                      ? `${next_action.task.title} (${next_action.reason})`
+                      : next_action.reason}
+                  </div>
+                  <form
+                    className="field-row"
+                    style={{ marginTop: "6px" }}
+                    onSubmit={(e) => handleAddTask(project.id, e)}
+                  >
+                    <input
+                      className="graph-input"
+                      style={{ flex: 1 }}
+                      placeholder={`Add task to ${project.title}...`}
+                      value={taskInputs[project.id] ?? ""}
+                      onChange={(e) =>
+                        setTaskInputs((prev) => ({
+                          ...prev,
+                          [project.id]: e.target.value,
+                        }))
+                      }
+                    />
+                    <button type="submit" className="graph-btn">
+                      + Task
+                    </button>
+                  </form>
+                </div>
+                <div className="entity-row-actions">
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={() => setSelectedEntityId(project.id)}
+                  >
+                    Inspect
+                  </button>
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={() => openProjectGraph(project.id, project.title)}
+                  >
+                    Focus Graph
+                  </button>
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={async () => {
+                      try {
+                        if (deact) {
+                          await entityActivate(project.id, project.revision);
+                        } else {
+                          await entityDeactivate(project.id, project.revision);
+                        }
+                        bumpDataVersion();
+                      } catch (err) {
+                        setErrorMsg(formatApiError(err));
+                      }
+                    }}
+                  >
+                    {deact ? "Activate" : "Deactivate"}
+                  </button>
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={async () => {
+                      try {
+                        await entityArchive(project.id, project.revision);
+                        bumpDataVersion();
+                      } catch (err) {
+                        setErrorMsg(formatApiError(err));
+                      }
+                    }}
+                  >
+                    Archive
+                  </button>
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={async () => {
+                      try {
+                        await entityTrash(project.id, project.revision);
+                        bumpDataVersion();
+                      } catch (err) {
+                        setErrorMsg(formatApiError(err));
+                      }
+                    }}
+                  >
+                    Trash
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

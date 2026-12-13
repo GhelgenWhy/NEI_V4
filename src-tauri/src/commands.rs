@@ -150,6 +150,53 @@ pub fn entity_archive(
 }
 
 #[tauri::command]
+pub fn entity_deactivate(
+    state: State<'_, AppState>,
+    id: String,
+    expected_revision: i64,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::deactivate_entity(v, &id, expected_revision, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_activate(
+    state: State<'_, AppState>,
+    id: String,
+    expected_revision: i64,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::activate_entity(v, &id, expected_revision, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_trash(
+    state: State<'_, AppState>,
+    id: String,
+    expected_revision: i64,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::trash_entity(v, &id, expected_revision, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_restore(
+    state: State<'_, AppState>,
+    id: String,
+    expected_revision: i64,
+) -> Result<EntityWithDetails, ApiError> {
+    state.with_vault(|v| entity::restore_entity(v, &id, expected_revision, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn entity_delete_permanently(
+    state: State<'_, AppState>,
+    id: String,
+    expected_revision: i64,
+) -> Result<(), ApiError> {
+    state.with_vault(|v| {
+        entity::delete_entity_permanently(v, &id, expected_revision, &Actor::user())
+    })
+}
+
+#[tauri::command]
 pub fn entity_list(
     state: State<'_, AppState>,
     filter: Option<EntityFilter>,

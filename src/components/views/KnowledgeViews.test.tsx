@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { sanitizeMarkdownHtml } from "../MarkdownEditor";
+import { buildKnowledgeTree, resolveEntityFolder } from "./knowledgeTree";
 import { useUiStore } from "../../state/uiStore";
 import * as tauriApi from "../../api/tauri";
 
@@ -20,6 +21,14 @@ vi.mock("../../api/tauri", async () => {
     obsidianImportPreview: vi.fn(),
     entityGet: vi.fn(),
     entityList: vi.fn(),
+    entityCreate: vi.fn(),
+    entityUpdate: vi.fn(),
+    entityArchive: vi.fn(),
+    entityDeactivate: vi.fn(),
+    entityActivate: vi.fn(),
+    entityTrash: vi.fn(),
+    entityRestore: vi.fn(),
+    entityDeletePermanently: vi.fn(),
     relationList: vi.fn(),
     historyList: vi.fn(),
   };
@@ -99,6 +108,25 @@ describe("Stage 4 Knowledge, Search, Timeline, and Sanitization", () => {
     mocked.attachmentList.mockResolvedValue([]);
     mocked.entityGet.mockResolvedValue({ ...noteEntity, task_details: null });
     mocked.entityList.mockResolvedValue([noteEntity]);
+    mocked.entityCreate.mockResolvedValue({
+      ...noteEntity,
+      id: "k-new",
+      title: "Untitled",
+      properties_json: { folder: "Czech/Grammar" },
+      task_details: null,
+    });
+    mocked.entityUpdate.mockResolvedValue({
+      ...noteEntity,
+      revision: 2,
+      task_details: null,
+    });
+    mocked.entityTrash.mockResolvedValue({
+      ...noteEntity,
+      archived_at: "2026-12-12T03:00:00Z",
+      properties_json: { trashed_at: "2026-12-12T03:00:00Z" },
+      revision: 2,
+      task_details: null,
+    });
     mocked.relationList.mockResolvedValue([]);
     mocked.historyList.mockResolvedValue([]);
     mocked.timelineQuery.mockResolvedValue([
@@ -180,5 +208,86 @@ describe("Stage 4 Knowledge, Search, Timeline, and Sanitization", () => {
     expect(screen.getByText(/Planning Review/)).toBeInTheDocument();
     expect(screen.getByText("Historical Log")).toBeInTheDocument();
     expect(screen.getByText("Scheduled / Deadline")).toBeInTheDocument();
+  });
+
+  it("builds nested Obsidian folder trees, creates folders, runs multi-select batch trash, and follows wikilinks", async () => {
+    const user = userEvent.setup();
+    expect(
+      resolveEntityFolder({
+        ...noteEntity,
+        properties_json: { source_identity: "Engineering/Databases/SQLite.md" },
+      }),
+    ).toBe("Engineering/Databases");
+
+    const tree = buildKnowledgeTree([
+      {
+        ...noteEntity,
+        id: "1",
+        title: "SQLite",
+        properties_json: { folder: "Engineering/Databases" },
+      },
+    ]);
+    const engNode = tree.find((n) => n.name === "Engineering");
+    const dbNode = engNode?.children.find((n) => n.name === "Databases");
+    expect(dbNode?.items).toHaveLength(1);
+
+    const linkedNote: tauriApi.Entity = {
+      ...noteEntity,
+      id: "k-2",
+      title: "FTS5 Indexing",
+      properties_json: { folder: "Engineering" },
+    };
+    mocked.entityList.mockResolvedValue([noteEntity, linkedNote]);
+    mocked.searchVault.mockResolvedValue({
+      total: 2,
+      next_offset: null,
+      items: [
+        {
+          entity: noteEntity,
+          snippet: "See [[FTS5 Indexing]]",
+          rank: -1.2,
+        },
+        {
+          entity: linkedNote,
+          snippet: "Full text search",
+          rank: -0.9,
+        },
+      ],
+    });
+    mocked.documentGet.mockImplementation(async (id) => ({
+      entity_id: id,
+      markdown: id === "k-1" ? "# SQLite\n\nSee [[FTS5 Indexing]] for details." : "# FTS5\n\nIndexed.",
+      revision: 1,
+    }));
+    mocked.entityGet.mockImplementation(async (id) => ({
+      ...(id === "k-1" ? noteEntity : linkedNote),
+      task_details: null,
+    }));
+
+    render(<App />);
+
+    // Create a custom folder
+    await user.click(screen.getByRole("button", { name: "New folder" }));
+    await user.type(screen.getByLabelText("New folder path"), "Czech/Grammar");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Czech")).toBeInTheDocument();
+
+    // Open k-1 and click [[FTS5 Indexing]] wikilink in preview
+    await user.click(await screen.findByRole("button", { name: /SQLite Architecture/i }));
+    const previewPane = await screen.findByLabelText("Markdown preview");
+    const wikilinkBtn = await within(previewPane).findByRole("button", { name: "FTS5 Indexing" });
+    await user.click(wikilinkBtn);
+    await waitFor(() => {
+      expect(mocked.documentGet).toHaveBeenCalledWith("k-2");
+    });
+
+    // Multi-select mode -> select SQLite Architecture -> Trash
+    await user.click(screen.getByRole("button", { name: "Multi-select notes" }));
+    const checkbox = screen.getByLabelText("Select SQLite Architecture");
+    await user.click(checkbox);
+    await user.click(within(screen.getByLabelText("Batch note actions")).getByRole("button", { name: "Trash" }));
+    await waitFor(() => {
+      expect(mocked.entityTrash).toHaveBeenCalledWith("k-1", 1);
+    });
   });
 });

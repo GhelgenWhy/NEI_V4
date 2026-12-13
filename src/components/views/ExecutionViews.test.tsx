@@ -14,7 +14,13 @@ vi.mock("../../api/tauri", async () => {
     projectsOverview: vi.fn(),
     entityList: vi.fn(),
     entityCreate: vi.fn(),
+    entityArchive: vi.fn(),
     entityUnarchive: vi.fn(),
+    entityDeactivate: vi.fn(),
+    entityActivate: vi.fn(),
+    entityTrash: vi.fn(),
+    entityRestore: vi.fn(),
+    entityDeletePermanently: vi.fn(),
     taskTransition: vi.fn(),
     settingSet: vi.fn(),
     relationCreate: vi.fn(),
@@ -222,6 +228,39 @@ describe("Stage 3 Execution Views", () => {
       revision: 3,
       task_details: null,
     });
+    mocked.entityArchive.mockResolvedValue({
+      ...readyTask.entity,
+      archived_at: "2026-12-12T02:00:00Z",
+      revision: 2,
+      task_details: null,
+    });
+    mocked.entityDeactivate.mockResolvedValue({
+      ...readyTask.entity,
+      properties_json: { deactivated: true },
+      revision: 2,
+      task_details: null,
+    });
+    mocked.entityActivate.mockResolvedValue({
+      ...readyTask.entity,
+      properties_json: {},
+      revision: 2,
+      task_details: null,
+    });
+    mocked.entityTrash.mockResolvedValue({
+      ...readyTask.entity,
+      archived_at: "2026-12-12T02:00:00Z",
+      properties_json: { trashed_at: "2026-12-12T02:00:00Z" },
+      revision: 2,
+      task_details: null,
+    });
+    mocked.entityRestore.mockResolvedValue({
+      ...readyTask.entity,
+      archived_at: null,
+      properties_json: {},
+      revision: 3,
+      task_details: null,
+    });
+    mocked.entityDeletePermanently.mockResolvedValue(undefined);
     mocked.entityCreate.mockResolvedValue({
       id: "new-1",
       type: "task",
@@ -268,7 +307,8 @@ describe("Stage 3 Execution Views", () => {
     expect(await screen.findByText("Internship paperwork")).toBeInTheDocument();
     expect(screen.getByText(/1\/3 done/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Archive/i }));
+    const sidebarNav = screen.getByRole("complementary", { name: "Primary navigation" });
+    await user.click(within(sidebarNav).getByRole("button", { name: /Archive/i }));
     expect(await screen.findByText(/Old archived note/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() => {
@@ -283,6 +323,101 @@ describe("Stage 3 Execution Views", () => {
       expect(mocked.entityCreate).toHaveBeenCalledWith(
         expect.objectContaining({ type: "task", title: "Captured task" }),
       );
+    });
+  });
+
+  it("opens Focus Graph when clicking project title, filters Inactive projects, and manages Trash bin tabs", async () => {
+    const user = userEvent.setup();
+    const trashedNote: tauriApi.Entity = {
+      id: "trash-1",
+      type: "note",
+      title: "Deleted scratchpad",
+      description: "",
+      status: "active",
+      priority: null,
+      properties_json: { trashed_at: "2026-12-12T03:00:00Z" },
+      created_at: "2026-12-12T00:00:00Z",
+      updated_at: "2026-12-12T03:00:00Z",
+      archived_at: "2026-12-12T03:00:00Z",
+      revision: 2,
+    };
+    const deactivatedProj: tauriApi.ProjectOverview = {
+      project: {
+        id: "proj-inactive",
+        type: "project",
+        title: "Paused Research",
+        description: "",
+        status: "active",
+        priority: 3,
+        properties_json: { deactivated: true },
+        created_at: "2026-12-12T00:00:00Z",
+        updated_at: "2026-12-12T00:00:00Z",
+        archived_at: null,
+        revision: 1,
+      },
+      next_action: {
+        project_id: "proj-inactive",
+        task: null,
+        reason: "No ready tasks",
+        task_counts: { total: 0, done: 0, ready: 0, blocked: 0, waiting: 0 },
+      },
+    };
+    mocked.projectsOverview.mockResolvedValue([
+      {
+        project: {
+          id: "proj-1",
+          type: "project",
+          title: "Internship paperwork",
+          description: "",
+          status: "active",
+          priority: 1,
+          properties_json: {},
+          created_at: "2026-12-12T00:00:00Z",
+          updated_at: "2026-12-12T00:00:00Z",
+          archived_at: null,
+          revision: 1,
+        },
+        next_action: {
+          project_id: "proj-1",
+          task: { ...readyTask.entity, task_details: readyTask.task_details },
+          reason: "Selected from ready tasks by priority P1",
+          task_counts: { total: 3, done: 1, ready: 1, blocked: 1, waiting: 0 },
+        },
+      },
+      deactivatedProj,
+    ]);
+    mocked.entityList.mockImplementation(async (filter) => {
+      if (filter?.include_archived) return [trashedNote];
+      return [deactivatedProj.project];
+    });
+
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /Projects/i }));
+    expect(await screen.findByRole("button", { name: "Internship paperwork" })).toBeInTheDocument();
+    expect(screen.queryByText("Paused Research")).not.toBeInTheDocument();
+
+    // Inactive tab shows deactivated project
+    await user.click(screen.getByRole("tab", { name: /Inactive \/ On Hold/i }));
+    expect(await screen.findByText("Paused Research")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^Active \(/i }));
+
+    // Clicking title directly opens Focus Graph
+    await user.click(await screen.findByRole("button", { name: "Internship paperwork" }));
+    await waitFor(() => {
+      expect(useUiStore.getState().activeSection).toBe("graph");
+      expect(useUiStore.getState().focusRootId).toBe("proj-1");
+    });
+
+    // Archive -> Trash tab -> Delete permanently confirmation
+    const sidebarNav = screen.getByRole("complementary", { name: "Primary navigation" });
+    await user.click(within(sidebarNav).getByRole("button", { name: /Archive/i }));
+    await user.click(await screen.findByRole("tab", { name: /Trash/i }));
+    expect(await screen.findByText(/Deleted scratchpad/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+    await user.click(screen.getByRole("button", { name: "Confirm Delete" }));
+    await waitFor(() => {
+      expect(mocked.entityDeletePermanently).toHaveBeenCalledWith("trash-1", 2);
     });
   });
 });

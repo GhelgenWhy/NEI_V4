@@ -8,7 +8,7 @@ use crate::model::{
     validate_date_only, AvailableTaskItem, EntityFilter, EntityType, ProjectOverview,
     TaskAvailabilityState, TodaySummary,
 };
-use crate::service::entity::list_entities;
+use crate::service::entity::{is_entity_deactivated, list_entities};
 use crate::service::settings::get_setting;
 use crate::service::task_engine::{
     compute_project_next_action, effective_deadline_sort_key, list_available_tasks,
@@ -117,6 +117,9 @@ pub fn get_today_summary(
     let mut summary = TodaySummary::default();
 
     for item in all_tasks {
+        if is_entity_deactivated(&item.entity) {
+            continue;
+        }
         if focus_ids.contains(&item.entity.id) {
             summary.focus_tasks.push(item.clone());
         }
@@ -168,7 +171,10 @@ pub fn get_today_summary(
             limit: Some(200),
             ..Default::default()
         },
-    )?;
+    )?
+    .into_iter()
+    .filter(|e| !is_entity_deactivated(e))
+    .collect();
 
     Ok(summary)
 }

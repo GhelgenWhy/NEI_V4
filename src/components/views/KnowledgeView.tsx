@@ -1,12 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import {
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+} from "lucide-react";
 import {
   attachmentAdd,
   attachmentList,
   backlinksList,
   documentGet,
   documentSave,
+  entityArchive,
   entityCreate,
+  entityDeactivate,
+  entityDeletePermanently,
+  entityGet,
+  entityTrash,
+  entityUpdate,
   formatApiError,
   isTauriRuntime,
   obsidianImportCommit,
@@ -16,13 +34,47 @@ import {
   type BacklinkItem,
   type DocumentRecord,
   type EntityType,
+  type EntityWithDetails,
   type ImportPreview,
   type ImportReport,
   type SearchResult,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
+import { EntityLifecycleActions } from "../EntityLifecycleActions";
 import { EntityTypeBadge } from "../EntityTypeBadge";
-import { MarkdownEditor } from "../MarkdownEditor";
+import { MarkdownEditor, type MarkdownEditorHandle } from "../MarkdownEditor";
+import {
+  buildKnowledgeTree,
+  collectAllFolderPaths,
+  normalizeFolderPath,
+  resolveEntityFolder,
+  type KnowledgeFolderNode,
+} from "./knowledgeTree";
+
+const FOLDERS_STORAGE_KEY = "nei_v4_knowledge_folders_v1";
+
+function readExtraFolders(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeExtraFolders(folders: string[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 export function KnowledgeView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -30,6 +82,7 @@ export function KnowledgeView() {
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
+  const [explorerOpen, setExplorerOpen] = useState(true);
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | EntityType>("all");
   const [offset, setOffset] = useState(0);
@@ -39,13 +92,36 @@ export function KnowledgeView() {
     next_offset: null,
   });
 
+  const [extraFolders, setExtraFolders] = useState<string[]>(() => readExtraFolders());
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
+    () => new Set(["Knowledge", "Notes", "Resources"]),
+  );
+  const [activeFolder, setActiveFolder] = useState<string>("Knowledge");
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+
+  // Multi-select batch state
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [moveTargetFolder, setMoveTargetFolder] = useState("Knowledge");
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+
+  // Active document state
+  const [activeEntity, setActiveEntity] = useState<EntityWithDetails | null>(null);
+  const [titleDraft, setTitleDraft] = useState("");
   const [doc, setDoc] = useState<DocumentRecord | null>(null);
   const [draftMarkdown, setDraftMarkdown] = useState("");
   const [editorMode, setEditorMode] = useState<"edit" | "split" | "preview">("split");
+  const [showProperties, setShowProperties] = useState(true);
+  const [showBacklinks, setShowBacklinks] = useState(true);
+  const [newTagText, setNewTagText] = useState("");
+  const [folderDraft, setFolderDraft] = useState("");
   const [backlinks, setBacklinks] = useState<BacklinkItem[]>([]);
   const [attachments, setAttachments] = useState<AttachmentRecord[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const editorActionRef = useRef<MarkdownEditorHandle | null>(null);
 
   // Obsidian Import Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -58,12 +134,12 @@ export function KnowledgeView() {
     try {
       const types =
         typeFilter === "all"
-          ? (["note", "knowledge", "resource"] as EntityType[])
+          ? (["note", "knowledge", "resource", "decision"] as EntityType[])
           : [typeFilter];
       const res = await searchVault({
         query,
         entity_types: types,
-        limit: 25,
+        limit: query.trim() ? 40 : 200,
         offset,
       });
       setSearchResult(res);
@@ -76,38 +152,99 @@ export function KnowledgeView() {
     void runSearch();
   }, [runSearch, dataVersion]);
 
+  const allLoadedEntities = useMemo(
+    () => searchResult.items.map((hit) => hit.entity),
+    [searchResult],
+  );
+
+  const folderTree = useMemo(
+    () => buildKnowledgeTree(allLoadedEntities, extraFolders),
+    [allLoadedEntities, extraFolders],
+  );
+
+  const allFolderPaths = useMemo(() => {
+    const paths = collectAllFolderPaths(folderTree);
+    return paths.length > 0 ? paths : ["Knowledge", "Notes", "Resources"];
+  }, [folderTree]);
+
+  // Auto-expand top-level folders whenever new ones appear
+  useEffect(() => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      for (const node of folderTree) {
+        if (!prev.has(node.path) && prev.size < 12) {
+          next.add(node.path);
+        }
+      }
+      return next;
+    });
+  }, [folderTree]);
+
   const loadEntityKnowledge = useCallback(async () => {
     if (!selectedEntityId) {
+      setActiveEntity(null);
       setDoc(null);
+      setTitleDraft("");
       setDraftMarkdown("");
       setBacklinks([]);
       setAttachments([]);
       return;
     }
     try {
-      const [docRec, bl, att] = await Promise.all([
+      const [docRec, bl, att, entDetails] = await Promise.all([
         documentGet(selectedEntityId),
         backlinksList(selectedEntityId),
         attachmentList(selectedEntityId),
+        entityGet(selectedEntityId).catch(() => null),
       ]);
       setDoc(docRec);
       setDraftMarkdown(docRec.markdown);
       setBacklinks(bl);
       setAttachments(att);
+
+      const fallback = allLoadedEntities.find((e) => e.id === selectedEntityId);
+      const resolvedEntity: EntityWithDetails | null = entDetails
+        ? entDetails
+        : fallback
+          ? { ...fallback, task_details: null }
+          : null;
+      setActiveEntity(resolvedEntity);
+      if (resolvedEntity) {
+        setTitleDraft(resolvedEntity.title);
+        const f = resolveEntityFolder(resolvedEntity);
+        setFolderDraft(f);
+        setActiveFolder(f);
+      }
     } catch (err) {
       setErrorMsg(formatApiError(err));
     }
-  }, [selectedEntityId]);
+  }, [selectedEntityId, allLoadedEntities]);
 
   useEffect(() => {
     void loadEntityKnowledge();
   }, [loadEntityKnowledge, dataVersion]);
 
-  const handleSaveDoc = async () => {
+  const isDirty =
+    (doc !== null && draftMarkdown !== doc.markdown) ||
+    (activeEntity !== null && titleDraft.trim() !== activeEntity.title);
+
+  const handleSaveDoc = useCallback(async () => {
     if (!selectedEntityId || !doc) return;
     setBusy(true);
     setErrorMsg(null);
     try {
+      if (
+        activeEntity &&
+        titleDraft.trim() &&
+        titleDraft.trim() !== activeEntity.title
+      ) {
+        const updated = await entityUpdate(
+          activeEntity.id,
+          { title: titleDraft.trim() },
+          activeEntity.revision,
+        );
+        setActiveEntity(updated);
+      }
       const saved = await documentSave(selectedEntityId, draftMarkdown, doc.revision);
       setDoc(saved);
       bumpDataVersion();
@@ -116,18 +253,180 @@ export function KnowledgeView() {
     } finally {
       setBusy(false);
     }
-  };
+  }, [selectedEntityId, doc, draftMarkdown, activeEntity, titleDraft, bumpDataVersion]);
 
-  const handleNewNote = async () => {
+  const handleNewNoteInFolder = async (folder?: string) => {
+    const targetFolder = folder ?? activeFolder;
     setBusy(true);
     setErrorMsg(null);
     try {
       const created = await entityCreate({
-        type: "knowledge",
-        title: "Untitled Knowledge Note",
+        type: targetFolder === "Notes" ? "note" : "knowledge",
+        title: "Untitled Note",
         status: "active",
+        properties_json: targetFolder ? { folder: targetFolder } : undefined,
       });
+      if (targetFolder) {
+        setExpandedFolders((prev) => new Set(prev).add(targetFolder));
+      }
       setSelectedEntityId(created.id);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = normalizeFolderPath(newFolderName);
+    if (!clean) return;
+    const next = Array.from(new Set([...extraFolders, clean])).sort();
+    setExtraFolders(next);
+    writeExtraFolders(next);
+    setExpandedFolders((prev) => new Set(prev).add(clean));
+    setActiveFolder(clean);
+    setNewFolderName("");
+    setNewFolderOpen(false);
+  };
+
+  const handleSaveFolderMove = async (targetFolder: string) => {
+    if (!activeEntity) return;
+    const clean = normalizeFolderPath(targetFolder);
+    if (!clean) return;
+    setBusy(true);
+    try {
+      const updated = await entityUpdate(
+        activeEntity.id,
+        {
+          properties_json: {
+            ...(activeEntity.properties_json ?? {}),
+            folder: clean,
+          },
+        },
+        activeEntity.revision,
+      );
+      setActiveEntity(updated);
+      setFolderDraft(clean);
+      setExpandedFolders((prev) => new Set(prev).add(clean));
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeTags = useMemo<string[]>(() => {
+    const raw = activeEntity?.properties_json?.tags;
+    return Array.isArray(raw) ? raw.filter((t): t is string => typeof t === "string") : [];
+  }, [activeEntity]);
+
+  const handleUpdateTags = async (nextTags: string[]) => {
+    if (!activeEntity) return;
+    setBusy(true);
+    try {
+      const updated = await entityUpdate(
+        activeEntity.id,
+        {
+          properties_json: {
+            ...(activeEntity.properties_json ?? {}),
+            tags: nextTags,
+          },
+        },
+        activeEntity.revision,
+      );
+      setActiveEntity(updated);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newTagText.trim().replace(/^#/, "");
+    if (!clean || activeTags.includes(clean)) return;
+    setNewTagText("");
+    void handleUpdateTags([...activeTags, clean]);
+  };
+
+  const handleWikilinkClick = (targetTitle: string) => {
+    const lower = targetTitle.trim().toLowerCase();
+    const hit = allLoadedEntities.find((e) => e.title.toLowerCase() === lower);
+    if (hit) {
+      setSelectedEntityId(hit.id);
+    } else {
+      setQuery(targetTitle);
+      setExplorerOpen(true);
+    }
+  };
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const selectedEntitiesBatch = useMemo(
+    () => allLoadedEntities.filter((e) => selectedIds.has(e.id)),
+    [allLoadedEntities, selectedIds],
+  );
+
+  const handleBatchMoveFolder = async () => {
+    const clean = normalizeFolderPath(moveTargetFolder);
+    if (!clean || selectedEntitiesBatch.length === 0) return;
+    setBusy(true);
+    try {
+      for (const ent of selectedEntitiesBatch) {
+        await entityUpdate(
+          ent.id,
+          { properties_json: { ...(ent.properties_json ?? {}), folder: clean } },
+          ent.revision,
+        );
+      }
+      setExpandedFolders((prev) => new Set(prev).add(clean));
+      setSelectedIds(new Set());
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBatchLifecycle = async (
+    action: "deactivate" | "archive" | "trash" | "delete",
+  ) => {
+    if (selectedEntitiesBatch.length === 0) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      for (const ent of selectedEntitiesBatch) {
+        if (action === "deactivate") {
+          await entityDeactivate(ent.id, ent.revision);
+        } else if (action === "archive") {
+          await entityArchive(ent.id, ent.revision);
+        } else if (action === "trash") {
+          await entityTrash(ent.id, ent.revision);
+        } else {
+          await entityDeletePermanently(ent.id, ent.revision);
+        }
+      }
+      if (selectedEntityId && selectedIds.has(selectedEntityId) && action !== "deactivate") {
+        setSelectedEntityId(null);
+      }
+      setSelectedIds(new Set());
+      setConfirmBatchDelete(false);
       bumpDataVersion();
     } catch (err) {
       setErrorMsg(formatApiError(err));
@@ -187,144 +486,468 @@ export function KnowledgeView() {
     }
   };
 
-  return (
-    <div className="knowledge-layout">
-      <div className="knowledge-list-pane">
-        <div className="view-toolbar">
-          <input
-            className="text-input"
-            style={{ flex: 1 }}
-            placeholder="Search knowledge, notes, markdown..."
-            value={query}
-            onChange={(e) => {
-              setOffset(0);
-              setQuery(e.target.value);
-            }}
-            aria-label="Search knowledge vault"
-          />
-          <select
-            className="graph-select"
-            value={typeFilter}
-            onChange={(e) => {
-              setOffset(0);
-              setTypeFilter(e.target.value as "all" | EntityType);
-            }}
-            aria-label="Filter knowledge type"
-          >
-            <option value="all">Notes &amp; Knowledge</option>
-            <option value="knowledge">knowledge</option>
-            <option value="note">note</option>
-            <option value="resource">resource</option>
-          </select>
-        </div>
+  const toggleFolderExpanded = (path: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  };
 
-        <div className="view-toolbar">
+  const renderFolderNode = (node: KnowledgeFolderNode, depth: number) => {
+    const isExpanded = expandedFolders.has(node.path);
+    const isCurrentFolder = activeFolder === node.path;
+
+    return (
+      <div key={node.path}>
+        <div
+          className={`folder-node-row ${isCurrentFolder ? "is-active" : ""}`}
+          style={{ paddingLeft: `${6 + depth * 12}px` }}
+        >
           <button
             type="button"
-            className="graph-btn graph-btn-accent"
-            onClick={handleNewNote}
-            disabled={busy}
-          >
-            + New Note
-          </button>
-          <button
-            type="button"
-            className="graph-btn"
+            className="folder-toggle-btn"
+            aria-expanded={isExpanded}
             onClick={() => {
-              setPreview(null);
-              setImportReport(null);
-              setImportOpen(true);
+              setActiveFolder(node.path);
+              toggleFolderExpanded(node.path);
             }}
           >
-            Import Obsidian Vault
+            {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {isExpanded ? <FolderOpen size={13} /> : <Folder size={13} />}
+            <span className="folder-name">{node.name}</span>
+            <span className="folder-count">{node.totalCount}</span>
           </button>
-          <span className="workspace-meta">{searchResult.total} result(s)</span>
+          <button
+            type="button"
+            className="folder-add-btn"
+            aria-label={`New note in ${node.path}`}
+            title={`Create note in ${node.path}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleNewNoteInFolder(node.path);
+            }}
+          >
+            <Plus size={12} />
+          </button>
         </div>
 
-        {errorMsg && (
-          <p className="error-text" role="alert">
-            {errorMsg}
-          </p>
-        )}
-
-        <ul className="entity-list">
-          {searchResult.items.map((hit) => (
-            <li
-              key={hit.entity.id}
-              className={`entity-row ${selectedEntityId === hit.entity.id ? "is-selected" : ""}`}
-              style={{ borderLeftColor: `var(--entity-${hit.entity.type})` }}
-            >
-              <div className="entity-row-main">
-                <button
-                  type="button"
-                  className="entity-title-btn"
-                  onClick={() => setSelectedEntityId(hit.entity.id)}
+        {isExpanded && (
+          <div>
+            {node.children.map((child) => renderFolderNode(child, depth + 1))}
+            {node.items.map((item) => {
+              const isActive = selectedEntityId === item.id;
+              const isChecked = selectedIds.has(item.id);
+              return (
+                <div
+                  key={item.id}
+                  className={`file-node-row ${isActive ? "is-active" : ""}`}
+                  style={{ paddingLeft: `${18 + depth * 12}px` }}
                 >
-                  {hit.entity.title}
-                </button>
-                <div className="entity-meta-row">
-                  <EntityTypeBadge type={hit.entity.type} compact />
+                  {selectMode && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${item.title}`}
+                      checked={isChecked}
+                      onChange={() => toggleSelectItem(item.id)}
+                    />
+                  )}
+                  <span
+                    className="file-node-dot"
+                    style={{ backgroundColor: `var(--entity-${item.type})` }}
+                    aria-hidden="true"
+                  />
+                  <button
+                    type="button"
+                    className="file-node-btn"
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey || selectMode) {
+                        toggleSelectItem(item.id);
+                      } else {
+                        setSelectedEntityId(item.id);
+                      }
+                    }}
+                    title={item.title}
+                  >
+                    <FileText size={12} aria-hidden="true" />
+                    <span className="file-node-title">{item.title}</span>
+                  </button>
                 </div>
-                {hit.snippet && (
-                  <div className="entity-reasons">{hit.snippet}</div>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-
-        {(offset > 0 || searchResult.next_offset !== null) && (
-          <div className="view-toolbar">
-            <button
-              type="button"
-              className="graph-btn"
-              disabled={offset === 0}
-              onClick={() => setOffset((o) => Math.max(0, o - 25))}
-            >
-              Prev
-            </button>
-            <button
-              type="button"
-              className="graph-btn"
-              disabled={searchResult.next_offset === null}
-              onClick={() => {
-                if (searchResult.next_offset !== null) {
-                  setOffset(searchResult.next_offset);
-                }
-              }}
-            >
-              Next
-            </button>
+              );
+            })}
           </div>
         )}
       </div>
+    );
+  };
 
-      <div className="knowledge-editor-pane">
+  const wordCount = useMemo(() => {
+    const trimmed = draftMarkdown.trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }, [draftMarkdown]);
+
+  return (
+    <div className="obsidian-knowledge" aria-label="Obsidian Knowledge workspace">
+      {explorerOpen && (
+        <aside className="knowledge-explorer" aria-label="Knowledge file explorer">
+          <div className="explorer-top-bar">
+            <span className="explorer-title">Explorer ({searchResult.total})</span>
+            <div className="explorer-actions">
+              <button
+                type="button"
+                className="graph-btn graph-btn-accent"
+                onClick={() => void handleNewNoteInFolder()}
+                disabled={busy}
+              >
+                + New Note
+              </button>
+              <button
+                type="button"
+                className="graph-btn"
+                onClick={() => setNewFolderOpen((o) => !o)}
+                title="Create new folder"
+                aria-label="New folder"
+              >
+                <FolderPlus size={13} />
+              </button>
+              <button
+                type="button"
+                className="graph-btn"
+                aria-pressed={selectMode}
+                onClick={() => {
+                  setSelectMode((m) => !m);
+                  setSelectedIds(new Set());
+                }}
+                title="Toggle multi-select mode"
+                aria-label="Multi-select notes"
+              >
+                <CheckSquare size={13} />
+              </button>
+              <button
+                type="button"
+                className="graph-btn"
+                onClick={() => setExplorerOpen(false)}
+                aria-label="Collapse explorer"
+                title="Hide file explorer"
+              >
+                <PanelLeftClose size={13} />
+              </button>
+            </div>
+          </div>
+
+          <div className="explorer-search-row">
+            <input
+              className="graph-input"
+              style={{ flex: 1 }}
+              placeholder="Search notes, folders, content..."
+              value={query}
+              onChange={(e) => {
+                setOffset(0);
+                setQuery(e.target.value);
+              }}
+              aria-label="Search knowledge vault"
+            />
+            <select
+              className="graph-select"
+              value={typeFilter}
+              onChange={(e) => {
+                setOffset(0);
+                setTypeFilter(e.target.value as "all" | EntityType);
+              }}
+              aria-label="Filter knowledge type"
+            >
+              <option value="all">All</option>
+              <option value="knowledge">knowledge</option>
+              <option value="note">note</option>
+              <option value="resource">resource</option>
+              <option value="decision">decision</option>
+            </select>
+          </div>
+
+          <div className="explorer-actions">
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => {
+                setPreview(null);
+                setImportReport(null);
+                setImportOpen(true);
+              }}
+            >
+              Import Obsidian Vault
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => setExpandedFolders(new Set(allFolderPaths))}
+            >
+              Expand All
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => setExpandedFolders(new Set())}
+            >
+              Collapse All
+            </button>
+          </div>
+
+          {newFolderOpen && (
+            <form className="explorer-new-folder" onSubmit={handleCreateFolder}>
+              <input
+                className="graph-input"
+                style={{ flex: 1 }}
+                placeholder="Folder path (e.g. Czech/Grammar)"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                aria-label="New folder path"
+                autoFocus
+              />
+              <button type="submit" className="graph-btn graph-btn-accent">
+                Create
+              </button>
+            </form>
+          )}
+
+          {selectedIds.size > 0 && (
+            <div className="explorer-batch-bar" aria-label="Batch note actions">
+              <div className="explorer-top-bar">
+                <strong>{selectedIds.size} selected</strong>
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  onClick={() => {
+                    setSelectedIds(new Set());
+                    setConfirmBatchDelete(false);
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="explorer-search-row">
+                <select
+                  className="graph-select"
+                  style={{ flex: 1 }}
+                  aria-label="Batch target folder"
+                  value={moveTargetFolder}
+                  onChange={(e) => setMoveTargetFolder(e.target.value)}
+                >
+                  {allFolderPaths.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  disabled={busy}
+                  onClick={handleBatchMoveFolder}
+                >
+                  Move
+                </button>
+              </div>
+              <div className="explorer-actions">
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  disabled={busy}
+                  onClick={() => void handleBatchLifecycle("deactivate")}
+                >
+                  Deactivate
+                </button>
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  disabled={busy}
+                  onClick={() => void handleBatchLifecycle("archive")}
+                >
+                  Archive
+                </button>
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  disabled={busy}
+                  onClick={() => void handleBatchLifecycle("trash")}
+                >
+                  Trash
+                </button>
+                {!confirmBatchDelete ? (
+                  <button
+                    type="button"
+                    className="graph-filter-mini-btn btn-danger-outline"
+                    disabled={busy}
+                    onClick={() => setConfirmBatchDelete(true)}
+                  >
+                    Delete
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="graph-filter-mini-btn btn-danger-solid"
+                    disabled={busy}
+                    onClick={() => void handleBatchLifecycle("delete")}
+                  >
+                    Confirm Delete ({selectedIds.size})
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {errorMsg && (
+            <p className="error-text" role="alert">
+              {errorMsg}
+            </p>
+          )}
+
+          <div className="explorer-tree-scroll" role="tree" aria-label="Knowledge folder tree">
+            {query.trim() ? (
+              searchResult.items.length === 0 ? (
+                <span className="workspace-meta">No notes match &ldquo;{query}&rdquo;.</span>
+              ) : (
+                <ul className="entity-list">
+                  {searchResult.items.map((hit) => (
+                    <li
+                      key={hit.entity.id}
+                      className={`entity-row ${selectedEntityId === hit.entity.id ? "is-selected" : ""}`}
+                      style={{ borderLeftColor: `var(--entity-${hit.entity.type})` }}
+                    >
+                      <div className="entity-row-main">
+                        <button
+                          type="button"
+                          className="entity-title-btn"
+                          onClick={() => setSelectedEntityId(hit.entity.id)}
+                        >
+                          {hit.entity.title}
+                        </button>
+                        <div className="entity-meta-row">
+                          <EntityTypeBadge type={hit.entity.type} compact />
+                          <span className="workspace-meta">
+                            {resolveEntityFolder(hit.entity)}
+                          </span>
+                        </div>
+                        {hit.snippet && (
+                          <div className="entity-reasons">{hit.snippet}</div>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : (
+              folderTree.map((node) => renderFolderNode(node, 0))
+            )}
+          </div>
+
+          {(offset > 0 || searchResult.next_offset !== null) && (
+            <div className="view-toolbar">
+              <button
+                type="button"
+                className="graph-btn"
+                disabled={offset === 0}
+                onClick={() => setOffset((o) => Math.max(0, o - 40))}
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                className="graph-btn"
+                disabled={searchResult.next_offset === null}
+                onClick={() => {
+                  if (searchResult.next_offset !== null) {
+                    setOffset(searchResult.next_offset);
+                  }
+                }}
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </aside>
+      )}
+
+      <div className="knowledge-doc-workspace">
         {!selectedEntityId || !doc ? (
-          <div className="empty-state">
+          <div className="empty-state" style={{ margin: "auto" }}>
+            {!explorerOpen && (
+              <button
+                type="button"
+                className="graph-btn"
+                style={{ marginBottom: 8 }}
+                onClick={() => setExplorerOpen(true)}
+              >
+                <PanelLeftOpen size={13} /> Show Explorer
+              </button>
+            )}
             <h2>Select or create a note</h2>
             <p>
-              Search across titles, descriptions, and Markdown documents via SQLite FTS5,
-              attach local files, and inspect backlinks.
+              Browse folders like Obsidian, search across titles and Markdown via SQLite
+              FTS5, link notes with <code>[[wikilinks]]</code>, and manage properties &amp;
+              attachments locally.
             </p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void handleNewNoteInFolder()}
+            >
+              + Create Knowledge Note
+            </button>
           </div>
         ) : (
           <>
-            <div className="view-toolbar">
-              <div className="filter-tabs">
-                {(["edit", "split", "preview"] as const).map((m) => (
+            <div className="doc-header-bar">
+              <div className="doc-breadcrumb">
+                {!explorerOpen && (
                   <button
-                    key={m}
                     type="button"
-                    className={`filter-tab ${editorMode === m ? "is-active" : ""}`}
-                    onClick={() => setEditorMode(m)}
+                    className="icon-button"
+                    onClick={() => setExplorerOpen(true)}
+                    aria-label="Expand explorer"
+                    title="Show file explorer"
                   >
-                    {m}
+                    <PanelLeftOpen size={14} />
                   </button>
-                ))}
+                )}
+                <span>{activeEntity ? resolveEntityFolder(activeEntity) : "Knowledge"}</span>
+                <span>/</span>
+                <strong>{activeEntity?.title ?? "Note"}</strong>
+                {isDirty && <span className="status-badge state-waiting">Unsaved</span>}
               </div>
+
               <div className="graph-toolbar-group">
-                <span className="workspace-meta">doc rev {doc.revision}</span>
+                <div className="filter-tabs" role="tablist" aria-label="Editor view mode">
+                  {(["edit", "split", "preview"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`filter-tab ${editorMode === m ? "is-active" : ""}`}
+                      onClick={() => setEditorMode(m)}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="graph-btn"
+                  aria-pressed={showProperties}
+                  onClick={() => setShowProperties((s) => !s)}
+                >
+                  Properties
+                </button>
+                <button
+                  type="button"
+                  className="graph-btn"
+                  aria-pressed={showBacklinks}
+                  onClick={() => setShowBacklinks((s) => !s)}
+                >
+                  Links ({backlinks.length + attachments.length})
+                </button>
                 <button
                   type="button"
                   className="graph-btn"
@@ -335,7 +958,7 @@ export function KnowledgeView() {
                 <button
                   type="button"
                   className="graph-btn graph-btn-accent"
-                  onClick={handleSaveDoc}
+                  onClick={() => void handleSaveDoc()}
                   disabled={busy}
                 >
                   Save Document
@@ -343,52 +966,216 @@ export function KnowledgeView() {
               </div>
             </div>
 
-            <MarkdownEditor
-              value={draftMarkdown}
-              onChange={setDraftMarkdown}
-              mode={editorMode}
+            <input
+              type="text"
+              className="doc-title-input"
+              aria-label="Note title"
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={() => {
+                if (
+                  activeEntity &&
+                  titleDraft.trim() &&
+                  titleDraft.trim() !== activeEntity.title
+                ) {
+                  void handleSaveDoc();
+                }
+              }}
             />
 
-            <div className="knowledge-meta-grid">
-              <section className="view-section" aria-label="Backlinks">
-                <h3 className="view-section-title">Backlinks ({backlinks.length})</h3>
-                {backlinks.length === 0 ? (
-                  <span className="workspace-meta">No incoming relations or wikilinks.</span>
-                ) : (
-                  <ul className="inspector-list">
-                    {backlinks.map((bl, idx) => (
-                      <li key={`${bl.entity.id}-${idx}`} className="inspector-list-item">
-                        <button
-                          type="button"
-                          className="entity-title-btn"
-                          onClick={() => setSelectedEntityId(bl.entity.id)}
-                        >
-                          [{bl.entity.type}] {bl.entity.title}
-                        </button>
-                        <span className="workspace-meta">{bl.via}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+            {showProperties && activeEntity && (
+              <div className="doc-properties-panel" aria-label="Note properties">
+                <div className="doc-properties-grid">
+                  <div className="explorer-search-row">
+                    <span className="workspace-meta">Folder:</span>
+                    <input
+                      className="graph-input"
+                      style={{ flex: 1 }}
+                      aria-label="Note folder"
+                      value={folderDraft}
+                      onChange={(e) => setFolderDraft(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="graph-filter-mini-btn"
+                      onClick={() => void handleSaveFolderMove(folderDraft)}
+                      disabled={busy}
+                    >
+                      Move
+                    </button>
+                  </div>
 
-              <section className="view-section" aria-label="Attachments">
-                <h3 className="view-section-title">Attachments ({attachments.length})</h3>
-                {attachments.length === 0 ? (
-                  <span className="workspace-meta">No local attachments.</span>
-                ) : (
-                  <ul className="inspector-list">
-                    {attachments.map((att) => (
-                      <li key={att.id} className="inspector-list-item">
-                        <span>{att.original_name}</span>
-                        <span className="workspace-meta">
-                          {att.size} B · {att.sha256.slice(0, 8)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+                  <div className="explorer-search-row">
+                    <EntityTypeBadge type={activeEntity.type} />
+                    <span className="status-badge">{activeEntity.status}</span>
+                  </div>
+                </div>
+
+                <div className="doc-tags-row">
+                  <span className="workspace-meta">Tags:</span>
+                  {activeTags.map((tag) => (
+                    <span key={tag} className="doc-tag-pill">
+                      #{tag}
+                      <button
+                        type="button"
+                        aria-label={`Remove tag ${tag}`}
+                        onClick={() =>
+                          void handleUpdateTags(activeTags.filter((t) => t !== tag))
+                        }
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <form className="explorer-search-row" onSubmit={handleAddTag}>
+                    <input
+                      className="graph-input"
+                      style={{ width: 110, height: 22 }}
+                      placeholder="+ tag..."
+                      aria-label="Add tag"
+                      value={newTagText}
+                      onChange={(e) => setNewTagText(e.target.value)}
+                    />
+                  </form>
+                </div>
+
+                <EntityLifecycleActions
+                  entity={activeEntity}
+                  compact
+                  onError={setErrorMsg}
+                  onChanged={(action) => {
+                    if (action !== "deactivate" && action !== "activate") {
+                      setSelectedEntityId(null);
+                    }
+                    bumpDataVersion();
+                  }}
+                />
+              </div>
+            )}
+
+            {editorMode !== "preview" && (
+              <div className="md-format-toolbar" aria-label="Markdown formatting toolbar">
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("# ", "", "Heading")}
+                >
+                  H1
+                </button>
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("## ", "", "Subheading")}
+                >
+                  H2
+                </button>
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("**", "**", "bold")}
+                >
+                  Bold
+                </button>
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("*", "*", "italic")}
+                >
+                  Italic
+                </button>
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("`", "`", "code")}
+                >
+                  Code
+                </button>
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("- [ ] ", "", "Task")}
+                >
+                  Checklist
+                </button>
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("> ", "", "Quote")}
+                >
+                  Quote
+                </button>
+                <button
+                  type="button"
+                  className="md-format-btn"
+                  onClick={() => editorActionRef.current?.insertSyntax("[[", "]]", "Note Title")}
+                >
+                  [[Wikilink]]
+                </button>
+              </div>
+            )}
+
+            <div className="knowledge-editor-scroll">
+              <MarkdownEditor
+                value={draftMarkdown}
+                onChange={setDraftMarkdown}
+                mode={editorMode}
+                onWikilinkClick={handleWikilinkClick}
+                onSaveShortcut={() => void handleSaveDoc()}
+                editorActionRef={editorActionRef}
+              />
+            </div>
+
+            {showBacklinks && (
+              <div className="doc-backlinks-drawer">
+                <div className="knowledge-meta-grid">
+                  <section className="view-section" aria-label="Backlinks">
+                    <h3 className="view-section-title">Backlinks ({backlinks.length})</h3>
+                    {backlinks.length === 0 ? (
+                      <span className="workspace-meta">No incoming relations or wikilinks.</span>
+                    ) : (
+                      <ul className="inspector-list">
+                        {backlinks.map((bl, idx) => (
+                          <li key={`${bl.entity.id}-${idx}`} className="inspector-list-item">
+                            <button
+                              type="button"
+                              className="entity-title-btn"
+                              onClick={() => setSelectedEntityId(bl.entity.id)}
+                            >
+                              [{bl.entity.type}] {bl.entity.title}
+                            </button>
+                            <span className="workspace-meta">{bl.via}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+
+                  <section className="view-section" aria-label="Attachments">
+                    <h3 className="view-section-title">Attachments ({attachments.length})</h3>
+                    {attachments.length === 0 ? (
+                      <span className="workspace-meta">No local attachments.</span>
+                    ) : (
+                      <ul className="inspector-list">
+                        {attachments.map((att) => (
+                          <li key={att.id} className="inspector-list-item">
+                            <span>{att.original_name}</span>
+                            <span className="workspace-meta">
+                              {att.size} B · {att.sha256.slice(0, 8)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                </div>
+              </div>
+            )}
+
+            <div className="doc-footer-bar">
+              <span>
+                {wordCount} words · {draftMarkdown.length} chars
+              </span>
+              <span>doc rev {doc.revision} · Ctrl+S to save</span>
             </div>
           </>
         )}

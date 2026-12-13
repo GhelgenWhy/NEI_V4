@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   ConnectionMode,
@@ -8,6 +8,7 @@ import {
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
+  useViewportStore,
   type Connection,
   type Edge,
   type OnNodeDrag,
@@ -19,6 +20,7 @@ import {
   entityList,
   formatApiError,
   graphQuery,
+  isEntityDeactivated,
   relationCreate,
   workspaceCreate,
   workspaceGet,
@@ -53,6 +55,26 @@ const COLLAPSED_STORAGE_KEY = "nei_v4_collapsed_groups_v1";
 const nodeTypes = {
   neiNode: NeiNode,
 };
+
+const CanvasZoomTierSync = memo(function CanvasZoomTierSync({
+  canvasRef,
+  semanticZoom,
+}: {
+  canvasRef: React.RefObject<HTMLDivElement | null>;
+  semanticZoom: boolean;
+}) {
+  const zoomTier = useViewportStore((s) => {
+    if (!semanticZoom) return "medium";
+    const z = s.transform[2];
+    return z < 0.52 ? "far" : z >= 1.05 ? "near" : "medium";
+  });
+
+  useEffect(() => {
+    canvasRef.current?.setAttribute("data-zoom-tier", zoomTier);
+  }, [canvasRef, zoomTier]);
+
+  return null;
+});
 
 function readCollapsedStorage(): Record<string, string[]> {
   if (typeof window === "undefined") return {};
@@ -204,9 +226,11 @@ function GraphCanvasInner() {
   const [positionsMap, setPositionsMap] = useState<Map<string, CanvasPosition>>(new Map());
 
   const [filterOpen, setFilterOpen] = useState(false);
+  const [hiddenDrawerOpen, setHiddenDrawerOpen] = useState(false);
   const [typeFilters, setTypeFilters] = useState<EntityType[]>(DEFAULT_GLOBAL_TYPES);
   const [relationFilters, setRelationFilters] = useState<RelationType[]>(ALL_RELATION_TYPES);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [showDeactivated, setShowDeactivated] = useState(false);
   const [focusDepth, setFocusDepth] = useState<number>(2);
 
   const [collapsedByWs, setCollapsedByWs] = useState<Record<string, string[]>>(() =>
@@ -233,7 +257,10 @@ function GraphCanvasInner() {
   const [pendingConnect, setPendingConnect] = useState<Connection | null>(null);
   const [connectRelType, setConnectRelType] = useState<RelationType>("relates_to");
 
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
   const restoringViewportRef = useRef(false);
+  const lastViewportBoardKeyRef = useRef<string | null>(null);
+  const moveSaveTimerRef = useRef<number | null>(null);
 
   const loadGraph = useCallback(async () => {
     setErrorMsg(null);
@@ -268,6 +295,7 @@ function GraphCanvasInner() {
         limit: 300,
       });
 
+      const currentSelectedId = useUiStore.getState().selectedEntityId;
       const flowNodes: NeiFlowNode[] = result.nodes.map((n, index) => {
         const saved = posByEntity.get(n.entity.id);
         const col = index % 4;
@@ -279,7 +307,7 @@ function GraphCanvasInner() {
             x: saved ? saved.x : 80 + col * 280,
             y: saved ? saved.y : 80 + row * 130,
           },
-          selected: n.entity.id === selectedEntityId,
+          selected: n.entity.id === currentSelectedId,
           data: {
             entity: n.entity,
             openTaskCount: n.open_task_count,
@@ -292,19 +320,26 @@ function GraphCanvasInner() {
       setNodes(flowNodes);
       setRawRelations(result.edges);
 
+      const boardKey = `${targetWsId}::${focusRootId ?? "global"}`;
+      const switchedBoard = lastViewportBoardKeyRef.current !== boardKey;
+
       if (pendingRestoreViewport) {
+        lastViewportBoardKeyRef.current = boardKey;
         restoringViewportRef.current = true;
         await rfRef.current.setViewport(pendingRestoreViewport, { duration: 0 });
         clearPendingRestoreViewport();
         setTimeout(() => {
           restoringViewportRef.current = false;
         }, 50);
-      } else if (!focusRootId && wsDetails.workspace.viewport_json) {
-        restoringViewportRef.current = true;
-        await rfRef.current.setViewport(wsDetails.workspace.viewport_json, { duration: 0 });
-        setTimeout(() => {
-          restoringViewportRef.current = false;
-        }, 50);
+      } else if (switchedBoard) {
+        lastViewportBoardKeyRef.current = boardKey;
+        if (!focusRootId && wsDetails.workspace.viewport_json) {
+          restoringViewportRef.current = true;
+          await rfRef.current.setViewport(wsDetails.workspace.viewport_json, { duration: 0 });
+          setTimeout(() => {
+            restoringViewportRef.current = false;
+          }, 50);
+        }
       }
     } catch (err) {
       setErrorMsg(formatApiError(err));
@@ -315,7 +350,6 @@ function GraphCanvasInner() {
     focusDepth,
     typeFilters,
     includeArchived,
-    selectedEntityId,
     pendingRestoreViewport,
     clearPendingRestoreViewport,
     setNodes,
@@ -324,6 +358,14 @@ function GraphCanvasInner() {
   useEffect(() => {
     void loadGraph();
   }, [loadGraph, dataVersion]);
+
+  useEffect(() => {
+    return () => {
+      if (moveSaveTimerRef.current !== null) {
+        window.clearTimeout(moveSaveTimerRef.current);
+      }
+    };
+  }, []);
 
   const currentWsKey = activeWorkspace?.id ?? activeWorkspaceId;
   const collapsedIds = useMemo(
@@ -354,14 +396,25 @@ function GraphCanvasInner() {
     });
   }, [currentWsKey]);
 
+  const hiddenEntityIds = useMemo<string[]>(() => {
+    const raw = activeWorkspace?.query_json?.hidden_entity_ids;
+    return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+  }, [activeWorkspace]);
+
   const {
     visibleNodes,
     visibleEdges,
     activeCollapsedCount,
   } = useMemo(() => {
+    const boardHiddenSet = new Set(hiddenEntityIds);
+    const activeNodes = nodes.filter(
+      (n) =>
+        !boardHiddenSet.has(n.id) &&
+        (showDeactivated || !isEntityDeactivated(n.data.entity)),
+    );
     const containsChildren = new Map<string, string[]>();
     const containsParents = new Map<string, string[]>();
-    const presentNodeIds = new Set(nodes.map((n) => n.id));
+    const presentNodeIds = new Set(activeNodes.map((n) => n.id));
 
     for (const rel of rawRelations) {
       if (
@@ -433,7 +486,7 @@ function GraphCanvasInner() {
     }
 
     const activeRelSet = new Set(relationFilters);
-    const filteredVisibleNodes = nodes.filter((n) => !hiddenNodeIds.has(n.id));
+    const filteredVisibleNodes = activeNodes.filter((n) => !hiddenNodeIds.has(n.id));
     const visibleIdSet = new Set(filteredVisibleNodes.map((n) => n.id));
     const visibleNodeMap = new Map<string, NeiFlowNode>();
     for (const n of filteredVisibleNodes) {
@@ -509,7 +562,7 @@ function GraphCanvasInner() {
       visibleEdges: builtEdges,
       activeCollapsedCount: collapsedPresent,
     };
-  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse]);
+  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse, hiddenEntityIds, showDeactivated]);
 
   const handleNodeDragStop: OnNodeDrag<NeiFlowNode> = useCallback(
     async (_event, node, draggedNodes) => {
@@ -533,21 +586,25 @@ function GraphCanvasInner() {
   );
 
   const handleMoveEnd = useCallback(
-    async (_event: unknown, viewport: Viewport) => {
+    (_event: unknown, viewport: Viewport) => {
       if (restoringViewportRef.current || !activeWorkspace || focusRootId) {
         return;
       }
-      try {
-        await workspaceUpdate(activeWorkspace.id, {
-          viewport_json: {
-            x: Math.round(viewport.x),
-            y: Math.round(viewport.y),
-            zoom: Number(viewport.zoom.toFixed(3)),
-          },
-        });
-      } catch {
-        // Ignore transient viewport save failures.
+      const wsId = activeWorkspace.id;
+      const nextViewport = {
+        x: Math.round(viewport.x),
+        y: Math.round(viewport.y),
+        zoom: Number(viewport.zoom.toFixed(3)),
+      };
+      if (moveSaveTimerRef.current !== null) {
+        window.clearTimeout(moveSaveTimerRef.current);
       }
+      moveSaveTimerRef.current = window.setTimeout(() => {
+        moveSaveTimerRef.current = null;
+        void workspaceUpdate(wsId, { viewport_json: nextViewport }).catch(() => {
+          // Ignore transient viewport save failures.
+        });
+      }, 400);
     },
     [activeWorkspace, focusRootId],
   );
@@ -742,6 +799,56 @@ function GraphCanvasInner() {
     }
   };
 
+  const handleHideSelected = async () => {
+    if (!activeWorkspace || !selectedEntityId) return;
+    if (hiddenEntityIds.includes(selectedEntityId)) return;
+    try {
+      const nextHidden = [...hiddenEntityIds, selectedEntityId];
+      const nextQuery = {
+        ...(activeWorkspace.query_json ?? {}),
+        hidden_entity_ids: nextHidden,
+      };
+      const updated = await workspaceUpdate(activeWorkspace.id, { query_json: nextQuery });
+      setActiveWorkspace(updated);
+      setSelectedEntityId(null);
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  };
+
+  const handleUnhideEntity = async (entityId: string) => {
+    if (!activeWorkspace) return;
+    try {
+      const nextHidden = hiddenEntityIds.filter((id) => id !== entityId);
+      const nextQuery = {
+        ...(activeWorkspace.query_json ?? {}),
+        hidden_entity_ids: nextHidden,
+      };
+      const updated = await workspaceUpdate(activeWorkspace.id, { query_json: nextQuery });
+      setActiveWorkspace(updated);
+      if (nextHidden.length === 0) {
+        setHiddenDrawerOpen(false);
+      }
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  };
+
+  const handleUnhideAll = async () => {
+    if (!activeWorkspace) return;
+    try {
+      const nextQuery = {
+        ...(activeWorkspace.query_json ?? {}),
+        hidden_entity_ids: [],
+      };
+      const updated = await workspaceUpdate(activeWorkspace.id, { query_json: nextQuery });
+      setActiveWorkspace(updated);
+      setHiddenDrawerOpen(false);
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    }
+  };
+
   const handleSeedDemo = async () => {
     setBusy(true);
     setErrorMsg(null);
@@ -866,10 +973,32 @@ function GraphCanvasInner() {
                   className="graph-btn"
                   onClick={handleRemoveFromBoard}
                 >
-                  Hide from Board
+                  Remove from Manual Board
                 </button>
               )}
             </>
+          )}
+
+          {selectedEntityId && (
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={handleHideSelected}
+              title="Hide selected entity on this board"
+            >
+              Hide
+            </button>
+          )}
+
+          {hiddenEntityIds.length > 0 && (
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => setHiddenDrawerOpen((o) => !o)}
+              aria-expanded={hiddenDrawerOpen}
+            >
+              Hidden ({hiddenEntityIds.length})
+            </button>
           )}
 
           {activeCollapsedCount > 0 && (
@@ -1006,7 +1135,44 @@ function GraphCanvasInner() {
               />
               <span>Include archived</span>
             </label>
+
+            <label className="graph-filter-chip">
+              <input
+                type="checkbox"
+                checked={showDeactivated}
+                onChange={(e) => setShowDeactivated(e.target.checked)}
+              />
+              <span>Show deactivated</span>
+            </label>
           </div>
+        </div>
+      )}
+
+      {hiddenDrawerOpen && hiddenEntityIds.length > 0 && (
+        <div className="graph-hidden-bar" aria-label="Hidden entities on this board">
+          <span className="graph-filter-heading">Hidden on board:</span>
+          {hiddenEntityIds.map((hid) => {
+            const found = nodes.find((n) => n.id === hid);
+            return (
+              <span key={hid} className="graph-hidden-chip">
+                <span>{found ? found.data.entity.title : hid.slice(0, 8)}</span>
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  onClick={() => handleUnhideEntity(hid)}
+                >
+                  Show
+                </button>
+              </span>
+            );
+          })}
+          <button
+            type="button"
+            className="graph-filter-mini-btn"
+            onClick={handleUnhideAll}
+          >
+            Show All
+          </button>
         </div>
       )}
 
@@ -1023,12 +1189,13 @@ function GraphCanvasInner() {
         </div>
       )}
 
-      <div className="graph-canvas-wrap">
+      <div ref={canvasWrapRef} className="graph-canvas-wrap" data-zoom-tier="medium">
         <ReactFlow
           nodes={visibleNodes}
           edges={visibleEdges}
           nodeTypes={nodeTypes}
           connectionMode={ConnectionMode.Loose}
+          onlyRenderVisibleElements={visibleNodes.length > 60}
           onNodesChange={onNodesChange}
           onNodeClick={(_e, node) => setSelectedEntityId(node.id)}
           onNodeDoubleClick={(_e, node) => {
@@ -1045,6 +1212,10 @@ function GraphCanvasInner() {
           maxZoom={2.0}
           proOptions={{ hideAttribution: true }}
         >
+          <CanvasZoomTierSync
+            canvasRef={canvasWrapRef}
+            semanticZoom={appearance.graph.semanticZoom}
+          />
           <Background gap={24} size={1} color={appearance.palette.canvasGrid} />
           <Controls showInteractive={false} />
         </ReactFlow>

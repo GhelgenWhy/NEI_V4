@@ -19,6 +19,12 @@ vi.mock("../../api/tauri", async () => {
     entityGet: vi.fn(),
     entityList: vi.fn(),
     entityUpdate: vi.fn(),
+    entityArchive: vi.fn(),
+    entityDeactivate: vi.fn(),
+    entityActivate: vi.fn(),
+    entityTrash: vi.fn(),
+    entityRestore: vi.fn(),
+    entityDeletePermanently: vi.fn(),
     relationList: vi.fn(),
     historyList: vi.fn(),
     projectNextAction: vi.fn(),
@@ -105,15 +111,16 @@ describe("GraphWorkspace and Live Inspector", () => {
         viewport_json: { x: 0, y: 0, zoom: 1 },
       },
     ]);
-    mocked.workspaceGet.mockResolvedValue({
-      workspace: {
-        id: "default-global",
-        name: "Global Graph",
-        mode: "global",
-        root_entity_id: null,
-        query_json: {},
-        viewport_json: { x: 0, y: 0, zoom: 1 },
-      },
+    let currentWorkspace: tauriApi.Workspace = {
+      id: "default-global",
+      name: "Global Graph",
+      mode: "global",
+      root_entity_id: null,
+      query_json: {},
+      viewport_json: { x: 0, y: 0, zoom: 1 },
+    };
+    mocked.workspaceGet.mockImplementation(async () => ({
+      workspace: currentWorkspace,
       positions: [
         {
           workspace_id: "default-global",
@@ -125,7 +132,7 @@ describe("GraphWorkspace and Live Inspector", () => {
           pinned: true,
         },
       ],
-    });
+    }));
     mocked.graphQuery.mockResolvedValue({
       nodes: [
         {
@@ -184,13 +191,14 @@ describe("GraphWorkspace and Live Inspector", () => {
       task_details: null,
     });
     mocked.workspaceSavePositions.mockResolvedValue([]);
-    mocked.workspaceUpdate.mockResolvedValue({
-      id: "default-global",
-      name: "Global Graph",
-      mode: "global",
-      root_entity_id: null,
-      query_json: {},
-      viewport_json: { x: 0, y: 0, zoom: 1 },
+    mocked.workspaceUpdate.mockImplementation(async (_id, patch) => {
+      currentWorkspace = {
+        ...currentWorkspace,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.query_json !== undefined ? { query_json: patch.query_json } : {}),
+        ...(patch.viewport_json !== undefined ? { viewport_json: patch.viewport_json } : {}),
+      };
+      return currentWorkspace;
     });
     mocked.demoSeed.mockResolvedValue(18);
   });
@@ -325,5 +333,49 @@ describe("GraphWorkspace and Live Inspector", () => {
     await user.click(expandAllBtn);
 
     expect(await screen.findByTestId("graph-node-task-1")).toBeInTheDocument();
+  });
+
+  it("applies canvas zoom-tier attribute without node remount and supports board-scoped Hide / Show", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const projNode = await screen.findByTestId("graph-node-proj-1");
+    const canvasWrap = projNode.closest(".graph-canvas-wrap");
+    expect(canvasWrap).toHaveAttribute("data-zoom-tier", "medium");
+
+    // Clicking a node selects it in Inspector and supports board-scoped Hide
+    fireEvent.click(projNode);
+    const hideBtn = await screen.findByRole("button", { name: "Hide" });
+    await user.click(hideBtn);
+
+    await waitFor(() => {
+      expect(mocked.workspaceUpdate).toHaveBeenCalledWith(
+        "default-global",
+        expect.objectContaining({
+          query_json: expect.objectContaining({
+            hidden_entity_ids: ["proj-1"],
+          }),
+        }),
+      );
+    });
+
+    // Node is hidden from canvas and Hidden (1) drawer allows restoring it
+    await waitFor(() => {
+      expect(screen.queryByTestId("graph-node-proj-1")).not.toBeInTheDocument();
+    });
+    const hiddenBtn = screen.getByRole("button", { name: /Hidden \(1\)/i });
+    await user.click(hiddenBtn);
+    await user.click(screen.getByRole("button", { name: "Show" }));
+
+    await waitFor(() => {
+      expect(mocked.workspaceUpdate).toHaveBeenLastCalledWith(
+        "default-global",
+        expect.objectContaining({
+          query_json: expect.objectContaining({
+            hidden_entity_ids: [],
+          }),
+        }),
+      );
+    });
   });
 });

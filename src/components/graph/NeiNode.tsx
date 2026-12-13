@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { Handle, Position, useViewport, type Node, type NodeProps } from "@xyflow/react";
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { Entity, TaskAvailability } from "../../api/tauri";
 import { useAppearanceStore } from "../../state/appearanceStore";
 import { ENTITY_TYPE_ICONS } from "../EntityTypeBadge";
@@ -22,6 +22,7 @@ export type NeiFlowNode = Node<NeiNodeData, "neiNode">;
 
 function statusLabel(entity: Entity, availability: TaskAvailability | null): string {
   if (entity.archived_at) return "archived";
+  if (entity.properties_json?.deactivated === true) return "inactive";
   if (entity.type === "task" && availability) {
     if (availability.state === "blocked") return "blocked";
     if (availability.state === "ready") return "ready";
@@ -35,17 +36,11 @@ function statusLabel(entity: Entity, availability: TaskAvailability | null): str
 }
 
 export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFlowNode>) {
-  const { zoom } = useViewport();
-  const nodeCfg = useAppearanceStore((s) => s.config.node);
-  const semanticZoom = useAppearanceStore((s) => s.config.graph.semanticZoom);
-
-  const zoomTier: "far" | "medium" | "near" = !semanticZoom
-    ? "medium"
-    : zoom < 0.52
-      ? "far"
-      : zoom >= 1.05
-        ? "near"
-        : "medium";
+  const showTypeIcon = useAppearanceStore((s) => s.config.node.showTypeIcon);
+  const showDescriptionAtNearZoom = useAppearanceStore(
+    (s) => s.config.node.showDescriptionAtNearZoom,
+  );
+  const nodeShape = useAppearanceStore((s) => s.config.node.shape);
 
   const {
     entity,
@@ -64,13 +59,13 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
   const Icon = ENTITY_TYPE_ICONS[entity.type];
   const entityColorVar = `var(--entity-${entity.type})`;
   const entityTintVar = `var(--entity-${entity.type}-tint)`;
+  const hasDesc = showDescriptionAtNearZoom && entity.description.trim().length > 0;
 
   return (
     <div
       className={[
         "nei-node",
-        `zoom-${zoomTier}`,
-        `shape-${nodeCfg.shape}`,
+        `shape-${nodeShape}`,
         selected ? "is-selected" : "",
         isDimmed ? "is-dimmed" : "",
         isHighlightedNeighbor ? "is-neighbor" : "",
@@ -79,7 +74,6 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
         .filter(Boolean)
         .join(" ")}
       data-entity-type={entity.type}
-      data-zoom-tier={zoomTier}
       data-testid={`graph-node-${entity.id}`}
       style={{
         borderLeftColor: entityColorVar,
@@ -100,7 +94,7 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
             borderColor: entityColorVar,
           }}
         >
-          {nodeCfg.showTypeIcon && Icon && <Icon size={10} aria-hidden="true" />}
+          {showTypeIcon && Icon && <Icon size={10} aria-hidden="true" />}
           <span className="nei-node-type">{entity.type}</span>
         </span>
 
@@ -133,30 +127,26 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
         {entity.title}
       </div>
 
-      {zoomTier === "near" && nodeCfg.showDescriptionAtNearZoom && entity.description.trim() && (
+      {hasDesc && (
         <div className="nei-node-desc" title={entity.description}>
           {entity.description}
         </div>
       )}
 
-      {zoomTier !== "far" && (
-        <div className="nei-node-meta">
-          {entity.priority !== null && (
-            <span className="nei-node-pill">P{entity.priority}</span>
-          )}
-          {(entity.type === "project" || entity.type === "goal" || entity.type === "area") && (
-            <span className="nei-node-pill">{openTaskCount} open</span>
-          )}
-          {availability?.state === "blocked" && availability.reasons.length > 0 && (
-            <span className="nei-node-pill is-blocked">
-              {zoomTier === "near"
-                ? availability.reasons[0]
-                : `${availability.reasons.length} blocker(s)`}
-            </span>
-          )}
-          {pinned && <span className="nei-node-pill">PIN</span>}
-        </div>
-      )}
+      <div className="nei-node-meta">
+        {entity.priority !== null && (
+          <span className="nei-node-pill">P{entity.priority}</span>
+        )}
+        {(entity.type === "project" || entity.type === "goal" || entity.type === "area") && (
+          <span className="nei-node-pill">{openTaskCount} open</span>
+        )}
+        {availability?.state === "blocked" && availability.reasons.length > 0 && (
+          <span className="nei-node-pill is-blocked">
+            {availability.reasons.length} blocker(s)
+          </span>
+        )}
+        {pinned && <span className="nei-node-pill">PIN</span>}
+      </div>
     </div>
   );
 });

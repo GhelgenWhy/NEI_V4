@@ -1,8 +1,9 @@
 use chrono::{Duration, Utc};
-use nei_core::service::{backup, entity, relation, task_engine};
+use nei_core::service::{backup, entity, relation, task_engine, today};
 use nei_core::{
     Actor, CreateEntityInput, CreateRelationInput, EntityFilter, EntityType, ErrorCode,
-    RelationType, TaskAvailabilityState, TaskDetailsInput, TaskStatus, UpdateEntityInput, Vault,
+    RelationType, SearchInput, TaskAvailabilityState, TaskDetailsInput, TaskStatus,
+    UpdateEntityInput, UpdateWorkspaceInput, Vault,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -586,4 +587,114 @@ fn deterministic_next_action_and_backup_snapshot_work() {
         .query_row("SELECT COUNT(*) FROM entities", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 3);
+}
+
+#[test]
+fn lifecycle_deactivate_trash_delete_and_viewport_revision_work() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+    let now = Utc::now();
+
+    // 1. Viewport-only workspace update must NOT bump db_revision
+    let ws = nei_core::service::workspace::ensure_default_workspace(&vault).unwrap();
+    let rev_before_vp = vault.db_revision().unwrap();
+    nei_core::service::workspace::update_workspace(
+        &vault,
+        &ws.id,
+        UpdateWorkspaceInput {
+            viewport_json: Some(json!({ "x": 120.0, "y": -45.0, "zoom": 0.75 })),
+            ..Default::default()
+        },
+        &actor,
+    )
+    .unwrap();
+    assert_eq!(vault.db_revision().unwrap(), rev_before_vp);
+
+    // 2. Deactivate / Activate excludes task from Today and preserves real status
+    let task_id = create_task(&vault, "Deactivatable task", Some("todo"), Some(2));
+    let created_task = entity::get_entity(&vault, &task_id).unwrap();
+
+    let deact = entity::deactivate_entity(&vault, &task_id, created_task.entity.revision, &actor)
+        .unwrap();
+    assert!(entity::is_entity_deactivated(&deact.entity));
+    let summary_after_deact = today::get_today_summary(&vault, now, None).unwrap();
+    assert!(summary_after_deact
+        .ready_tasks
+        .iter()
+        .all(|t| t.entity.id != task_id));
+
+    let react =
+        entity::activate_entity(&vault, &task_id, deact.entity.revision, &actor).unwrap();
+    assert!(!entity::is_entity_deactivated(&react.entity));
+    let summary_after_react = today::get_today_summary(&vault, now, None).unwrap();
+    assert!(summary_after_react
+        .ready_tasks
+        .iter()
+        .any(|t| t.entity.id == task_id));
+
+    // 3. Trash / Restore / Delete Permanently
+    let proj = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Project,
+            title: "Disposable Project".to_string(),
+            description: Some("temporary".to_string()),
+            status: None,
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: Some("# Temporary".to_string()),
+        },
+        &actor,
+    )
+    .unwrap();
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: proj.entity.id.clone(),
+            target_id: task_id.clone(),
+            rel_type: RelationType::Contains,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let trashed =
+        entity::trash_entity(&vault, &proj.entity.id, proj.entity.revision, &actor).unwrap();
+    assert!(trashed.entity.archived_at.is_some());
+    assert!(entity::is_entity_trashed(&trashed.entity));
+    let active_projects = entity::list_entities(
+        &vault,
+        EntityFilter {
+            types: Some(vec![EntityType::Project]),
+            include_archived: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(active_projects.is_empty());
+
+    let restored =
+        entity::restore_entity(&vault, &proj.entity.id, trashed.entity.revision, &actor).unwrap();
+    assert!(restored.entity.archived_at.is_none());
+    assert!(!entity::is_entity_trashed(&restored.entity));
+
+    entity::delete_entity_permanently(&vault, &proj.entity.id, restored.entity.revision, &actor)
+        .unwrap();
+    let get_err = entity::get_entity(&vault, &proj.entity.id).unwrap_err();
+    assert_eq!(get_err.code(), ErrorCode::NotFound);
+
+    // Search must no longer match deleted entity in FTS5
+    let hits = nei_core::service::search::search_vault(
+        &vault,
+        SearchInput {
+            query: "Disposable".to_string(),
+            include_archived: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(hits.total, 0);
 }

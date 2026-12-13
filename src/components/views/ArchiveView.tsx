@@ -1,26 +1,54 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  entityActivate,
+  entityDeletePermanently,
   entityList,
+  entityRestore,
+  entityTrash,
   entityUnarchive,
   formatApiError,
+  isEntityDeactivated,
+  isEntityTrashed,
   type Entity,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
+
+type ArchiveTab = "archived" | "trash" | "deactivated";
 
 export function ArchiveView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
+  const [tab, setTab] = useState<ArchiveTab>("archived");
   const [archived, setArchived] = useState<Entity[]>([]);
+  const [trashed, setTrashed] = useState<Entity[]>([]);
+  const [deactivated, setDeactivated] = useState<Entity[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setErrorMsg(null);
     try {
       const all = await entityList({ include_archived: true, limit: 500 });
-      setArchived(all.filter((e) => e.archived_at !== null));
+      const archList: Entity[] = [];
+      const trashList: Entity[] = [];
+      const deactList: Entity[] = [];
+      for (const e of all) {
+        if (isEntityTrashed(e)) {
+          trashList.push(e);
+        } else if (e.archived_at !== null) {
+          archList.push(e);
+        } else if (isEntityDeactivated(e)) {
+          deactList.push(e);
+        }
+      }
+      setArchived(archList);
+      setTrashed(trashList);
+      setDeactivated(deactList);
     } catch (err) {
       setErrorMsg(formatApiError(err));
     }
@@ -30,21 +58,155 @@ export function ArchiveView() {
     void load();
   }, [load, dataVersion]);
 
-  const handleRestore = async (item: Entity) => {
+  const handleRestoreArchived = async (item: Entity) => {
+    setBusy(true);
     try {
       await entityUnarchive(item.id, item.revision);
       bumpDataVersion();
     } catch (err) {
       setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
     }
   };
+
+  const handleRestoreTrash = async (item: Entity) => {
+    setBusy(true);
+    try {
+      await entityRestore(item.id, item.revision);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleActivate = async (item: Entity) => {
+    setBusy(true);
+    try {
+      await entityActivate(item.id, item.revision);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMoveToTrash = async (item: Entity) => {
+    setBusy(true);
+    try {
+      await entityTrash(item.id, item.revision);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePermanent = async (item: Entity) => {
+    setBusy(true);
+    try {
+      await entityDeletePermanently(item.id, item.revision);
+      setConfirmDeleteId(null);
+      setSelectedEntityId(null);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      for (const item of trashed) {
+        await entityDeletePermanently(item.id, item.revision);
+      }
+      setConfirmEmptyTrash(false);
+      setSelectedEntityId(null);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeItems =
+    tab === "archived" ? archived : tab === "trash" ? trashed : deactivated;
 
   return (
     <div className="view-stack">
       <div className="view-toolbar">
-        <span className="workspace-meta">
-          {archived.length} archived entity/entities
-        </span>
+        <div className="filter-tabs" role="tablist" aria-label="Archive and Trash sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "archived"}
+            className={`filter-tab ${tab === "archived" ? "is-active" : ""}`}
+            onClick={() => setTab("archived")}
+          >
+            Archived ({archived.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "trash"}
+            className={`filter-tab ${tab === "trash" ? "is-active" : ""}`}
+            onClick={() => setTab("trash")}
+          >
+            Trash ({trashed.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "deactivated"}
+            className={`filter-tab ${tab === "deactivated" ? "is-active" : ""}`}
+            onClick={() => setTab("deactivated")}
+          >
+            Deactivated ({deactivated.length})
+          </button>
+        </div>
+
+        {tab === "trash" && trashed.length > 0 && (
+          <div className="graph-toolbar-group">
+            {!confirmEmptyTrash ? (
+              <button
+                type="button"
+                className="graph-btn btn-danger-outline"
+                disabled={busy}
+                onClick={() => setConfirmEmptyTrash(true)}
+              >
+                Empty Trash
+              </button>
+            ) : (
+              <>
+                <span className="workspace-meta">Delete all {trashed.length} trashed item(s)?</span>
+                <button
+                  type="button"
+                  className="graph-btn btn-danger-solid"
+                  disabled={busy}
+                  onClick={handleEmptyTrash}
+                >
+                  Confirm Empty
+                </button>
+                <button
+                  type="button"
+                  className="graph-btn"
+                  disabled={busy}
+                  onClick={() => setConfirmEmptyTrash(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {errorMsg && (
@@ -53,11 +215,17 @@ export function ArchiveView() {
         </p>
       )}
 
-      {archived.length === 0 ? (
-        <p className="workspace-meta">Archive is empty.</p>
+      {activeItems.length === 0 ? (
+        <p className="workspace-meta">
+          {tab === "archived"
+            ? "Archive is empty."
+            : tab === "trash"
+              ? "Trash is empty."
+              : "No deactivated entities."}
+        </p>
       ) : (
         <ul className="entity-list">
-          {archived.map((item) => (
+          {activeItems.map((item) => (
             <li
               key={item.id}
               className="entity-row"
@@ -73,17 +241,103 @@ export function ArchiveView() {
                 </button>
                 <div className="entity-meta-row">
                   <EntityTypeBadge type={item.type} compact />
-                  <span className="workspace-meta">archived {item.archived_at}</span>
+                  {tab === "archived" && (
+                    <span className="workspace-meta">archived {item.archived_at}</span>
+                  )}
+                  {tab === "trash" && (
+                    <span className="workspace-meta">
+                      trashed {String(item.properties_json?.trashed_at ?? item.archived_at)}
+                    </span>
+                  )}
+                  {tab === "deactivated" && (
+                    <span className="workspace-meta">status: {item.status} · inactive</span>
+                  )}
                 </div>
               </div>
+
               <div className="entity-row-actions">
-                <button
-                  type="button"
-                  className="graph-btn"
-                  onClick={() => handleRestore(item)}
-                >
-                  Restore
-                </button>
+                {tab === "archived" && (
+                  <>
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      disabled={busy}
+                      onClick={() => handleRestoreArchived(item)}
+                    >
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      disabled={busy}
+                      onClick={() => handleMoveToTrash(item)}
+                    >
+                      Trash
+                    </button>
+                  </>
+                )}
+
+                {tab === "trash" && (
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    disabled={busy}
+                    onClick={() => handleRestoreTrash(item)}
+                  >
+                    Restore
+                  </button>
+                )}
+
+                {tab === "deactivated" && (
+                  <>
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      disabled={busy}
+                      onClick={() => handleActivate(item)}
+                    >
+                      Activate
+                    </button>
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      disabled={busy}
+                      onClick={() => handleMoveToTrash(item)}
+                    >
+                      Trash
+                    </button>
+                  </>
+                )}
+
+                {confirmDeleteId === item.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="graph-btn btn-danger-solid"
+                      disabled={busy}
+                      onClick={() => handleDeletePermanent(item)}
+                    >
+                      Confirm Delete
+                    </button>
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      disabled={busy}
+                      onClick={() => setConfirmDeleteId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="graph-btn btn-danger-outline"
+                    disabled={busy}
+                    onClick={() => setConfirmDeleteId(item.id)}
+                  >
+                    Delete permanently
+                  </button>
+                )}
               </div>
             </li>
           ))}
