@@ -1,5 +1,8 @@
-use nei_core::service::{entity, proposal};
-use nei_core::{Actor, CreateEntityInput, EntityType, ErrorCode, ProposalOperation, UpdateEntityInput, Vault};
+use nei_core::service::{entity, proposal, relation};
+use nei_core::{
+    Actor, CreateEntityInput, EntityFilter, EntityType, ErrorCode, ProposalOperation,
+    RelationFilter, RelationType, UpdateEntityInput, Vault,
+};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -163,4 +166,109 @@ fn proposal_preview_apply_stale_revision_and_idempotency_work() {
     )
     .unwrap();
     assert_eq!(tasks_after.len(), 1);
+}
+
+#[test]
+fn proposal_supports_atomic_hierarchy_creation_via_ref_operations() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+
+    let prop = proposal::create_proposal(
+        &vault,
+        "dsh",
+        Some("session-hierarchy"),
+        vec![
+            ProposalOperation {
+                operation_id: "new-proj".to_string(),
+                kind: "entity.create".to_string(),
+                reason: Some("Создать проект редизайна".to_string()),
+                payload: json!({
+                    "type": "project",
+                    "title": "Переработка дизайна мини-карточек",
+                    "description": "Сделать компактные карточки и понятные статусы",
+                    "status": "active"
+                }),
+            },
+            ProposalOperation {
+                operation_id: "task-1".to_string(),
+                kind: "entity.create".to_string(),
+                reason: Some("Первый компонент".to_string()),
+                payload: json!({
+                    "type": "task",
+                    "title": "Переделать компонент шапки на компактную сетку",
+                    "status": "todo"
+                }),
+            },
+            ProposalOperation {
+                operation_id: "task-2".to_string(),
+                kind: "entity.create".to_string(),
+                reason: Some("Зависимая задача".to_string()),
+                payload: json!({
+                    "type": "task",
+                    "title": "Обновить стили статусов карточек",
+                    "status": "todo"
+                }),
+            },
+            ProposalOperation {
+                operation_id: "link-p-t1".to_string(),
+                kind: "relation.create".to_string(),
+                reason: None,
+                payload: json!({
+                    "source_id": "$ref:new-proj",
+                    "target_id": "$ref:task-1",
+                    "type": "contains"
+                }),
+            },
+            ProposalOperation {
+                operation_id: "link-p-t2".to_string(),
+                kind: "relation.create".to_string(),
+                reason: None,
+                payload: json!({
+                    "source_id": "$ref:new-proj",
+                    "target_id": "$ref:task-2",
+                    "type": "contains"
+                }),
+            },
+            ProposalOperation {
+                operation_id: "link-t2-dep-t1".to_string(),
+                kind: "relation.create".to_string(),
+                reason: None,
+                payload: json!({
+                    "source_id": "$ref:task-2",
+                    "target_id": "$ref:task-1",
+                    "type": "depends_on"
+                }),
+            },
+        ],
+    )
+    .unwrap();
+
+    let preview = proposal::preview_proposal(&vault, &prop.id).unwrap();
+    assert!(preview.can_apply);
+    assert_eq!(preview.conflict_count, 0);
+    assert!(preview.items.iter().all(|i| i.status == "valid"));
+
+    let applied = proposal::apply_proposal(&vault, &prop.id, None, &actor).unwrap();
+    assert_eq!(applied.status, "applied");
+
+    let projects = entity::list_entities(
+        &vault,
+        EntityFilter {
+            types: Some(vec![EntityType::Project]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(projects.len(), 1);
+    let children = relation::list_relations(
+        &vault,
+        RelationFilter {
+            source_id: Some(projects[0].id.clone()),
+            rel_type: Some(RelationType::Contains),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(children.len(), 2);
 }

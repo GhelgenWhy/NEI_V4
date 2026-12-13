@@ -58,7 +58,7 @@ nei-cli --vault "D:\NEI_Vault" proposal preview <proposal_id>
 nei-cli --vault "D:\NEI_Vault" mcp-stdio
 ```
 
-See `docs/AGENT_PROTOCOL.md` for MCP client configuration and the Daily Audit Ingest prompt template.
+See `docs/AGENT_PROTOCOL.md` for MCP client configuration and the Daily Audit Ingest prompt template, and `docs/skills/nei/SKILL.md` for the portable AI agent skill (installed globally at `%USERPROFILE%\.agents\skills\nei\SKILL.md`).
 
 ## Development & Release Commands
 

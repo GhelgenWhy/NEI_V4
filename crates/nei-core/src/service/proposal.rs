@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -207,6 +207,7 @@ pub fn preview_proposal(vault: &Vault, proposal_id: &str) -> DomainResult<Propos
     let proposal = fetch_proposal_conn(&conn, proposal_id)?;
 
     let mut items = Vec::with_capacity(proposal.operations.len());
+    let mut pending_creates: HashMap<String, EntityType> = HashMap::new();
     let mut conflict_count = 0usize;
     let mut invalid_count = 0usize;
     let mut valid_count = 0usize;
@@ -230,7 +231,7 @@ pub fn preview_proposal(vault: &Vault, proposal_id: &str) -> DomainResult<Propos
             continue;
         }
 
-        let diff = preview_single_op(&conn, op);
+        let diff = preview_single_op(&conn, op, &mut pending_creates);
         match diff.status.as_str() {
             "conflict" => conflict_count += 1,
             "invalid" => invalid_count += 1,
@@ -252,7 +253,11 @@ pub fn preview_proposal(vault: &Vault, proposal_id: &str) -> DomainResult<Propos
     })
 }
 
-fn preview_single_op(conn: &Connection, op: &ProposalOperation) -> ProposalDiffItem {
+fn preview_single_op(
+    conn: &Connection,
+    op: &ProposalOperation,
+    pending_creates: &mut HashMap<String, EntityType>,
+) -> ProposalDiffItem {
     let target_id = op
         .payload
         .get("id")
@@ -283,6 +288,7 @@ fn preview_single_op(conn: &Connection, op: &ProposalOperation) -> ProposalDiffI
                         message: Some(e.to_string()),
                     };
                 }
+                pending_creates.insert(op.operation_id.clone(), input.entity_type);
                 ProposalDiffItem {
                     operation_id: op.operation_id.clone(),
                     kind: op.kind.clone(),
@@ -431,31 +437,66 @@ fn preview_single_op(conn: &Connection, op: &ProposalOperation) -> ProposalDiffI
         "relation.create" => match serde_json::from_value::<CreateRelationInput>(op.payload.clone())
         {
             Ok(input) => {
-                let src = match fetch_entity_conn(conn, &input.source_id) {
-                    Ok(s) => s,
-                    Err(e) => return invalid_diff(op, None, &e.to_string()),
+                let src_ref = input.source_id.strip_prefix("$ref:");
+                let dst_ref = input.target_id.strip_prefix("$ref:");
+
+                let src_type = if let Some(ref_id) = src_ref {
+                    match pending_creates.get(ref_id) {
+                        Some(t) => *t,
+                        None => {
+                            return invalid_diff(
+                                op,
+                                None,
+                                &format!("unresolved $ref:{ref_id} in source_id"),
+                            );
+                        }
+                    }
+                } else {
+                    match fetch_entity_conn(conn, &input.source_id) {
+                        Ok(s) => s.entity.entity_type,
+                        Err(e) => return invalid_diff(op, None, &e.to_string()),
+                    }
                 };
-                let dst = match fetch_entity_conn(conn, &input.target_id) {
-                    Ok(t) => t,
-                    Err(e) => return invalid_diff(op, None, &e.to_string()),
+
+                let dst_type = if let Some(ref_id) = dst_ref {
+                    match pending_creates.get(ref_id) {
+                        Some(t) => *t,
+                        None => {
+                            return invalid_diff(
+                                op,
+                                None,
+                                &format!("unresolved $ref:{ref_id} in target_id"),
+                            );
+                        }
+                    }
+                } else {
+                    match fetch_entity_conn(conn, &input.target_id) {
+                        Ok(t) => t.entity.entity_type,
+                        Err(e) => return invalid_diff(op, None, &e.to_string()),
+                    }
                 };
+
                 if input.rel_type == RelationType::DependsOn
-                    && (src.entity.entity_type != EntityType::Task
-                        || dst.entity.entity_type != EntityType::Task)
+                    && (src_type != EntityType::Task || dst_type != EntityType::Task)
                 {
                     return invalid_diff(op, None, "depends_on requires task entities");
                 }
-                if input.rel_type.requires_acyclic()
-                    && (input.source_id == input.target_id
-                        || check_reachable(
+                if input.rel_type.requires_acyclic() {
+                    if input.source_id == input.target_id {
+                        return invalid_diff(op, None, "relation would create a cycle");
+                    }
+                    if src_ref.is_none()
+                        && dst_ref.is_none()
+                        && check_reachable(
                             conn,
                             &input.target_id,
                             &input.source_id,
                             input.rel_type,
                         )
-                        .unwrap_or(false))
-                {
-                    return invalid_diff(op, None, "relation would create a cycle");
+                        .unwrap_or(false)
+                    {
+                        return invalid_diff(op, None, "relation would create a cycle");
+                    }
                 }
                 ProposalDiffItem {
                     operation_id: op.operation_id.clone(),
@@ -532,6 +573,7 @@ pub fn apply_proposal(
 
     let now = now_utc_rfc3339();
     let mut change_entries = Vec::new();
+    let mut created_ids: HashMap<String, String> = HashMap::new();
 
     for op in &proposal.operations {
         if let Some(ref set) = selected_set {
@@ -544,7 +586,7 @@ pub fn apply_proposal(
             continue;
         }
 
-        let entry = apply_single_op_tx(&tx, op, &now)?;
+        let entry = apply_single_op_tx(&tx, op, &now, &mut created_ids)?;
         change_entries.push(entry);
 
         let key = format!("applied_op:{}", op.operation_id);
@@ -580,10 +622,23 @@ pub fn apply_proposal(
     Ok(updated)
 }
 
+fn resolve_entity_ref(raw: &str, created_ids: &HashMap<String, String>) -> DomainResult<String> {
+    if let Some(op_id) = raw.strip_prefix("$ref:") {
+        created_ids.get(op_id).cloned().ok_or_else(|| {
+            DomainError::Validation(format!(
+                "unresolved '$ref:{op_id}': referenced entity.create operation was not applied in this proposal"
+            ))
+        })
+    } else {
+        Ok(raw.to_string())
+    }
+}
+
 fn apply_single_op_tx(
     tx: &Connection,
     op: &ProposalOperation,
     now: &str,
+    created_ids: &mut HashMap<String, String>,
 ) -> DomainResult<ChangeEntry> {
     match op.kind.as_str() {
         "entity.create" => {
@@ -657,6 +712,7 @@ fn apply_single_op_tx(
 
             sync_fts_entity(tx, &id)?;
             let created = fetch_entity_conn(tx, &id)?;
+            created_ids.insert(op.operation_id.clone(), id.clone());
             Ok(ChangeEntry {
                 entity_or_relation_id: id,
                 operation: "entity.create".to_string(),
@@ -870,10 +926,12 @@ fn apply_single_op_tx(
         }
         "relation.create" => {
             let input: CreateRelationInput = serde_json::from_value(op.payload.clone())?;
+            let source_id = resolve_entity_ref(&input.source_id, created_ids)?;
+            let target_id = resolve_entity_ref(&input.target_id, created_ids)?;
             let props =
                 validate_properties_object(input.properties_json.unwrap_or_else(|| json!({})))?;
-            let src = fetch_entity_conn(tx, &input.source_id)?;
-            let dst = fetch_entity_conn(tx, &input.target_id)?;
+            let src = fetch_entity_conn(tx, &source_id)?;
+            let dst = fetch_entity_conn(tx, &target_id)?;
             if input.rel_type == RelationType::DependsOn
                 && (src.entity.entity_type != EntityType::Task
                     || dst.entity.entity_type != EntityType::Task)
@@ -883,8 +941,8 @@ fn apply_single_op_tx(
                 ));
             }
             if input.rel_type.requires_acyclic() {
-                if input.source_id == input.target_id
-                    || check_reachable(tx, &input.target_id, &input.source_id, input.rel_type)?
+                if source_id == target_id
+                    || check_reachable(tx, &target_id, &source_id, input.rel_type)?
                 {
                     return Err(DomainError::Cycle(
                         "adding relation would create a cycle".to_string(),
@@ -894,7 +952,7 @@ fn apply_single_op_tx(
             let dup: bool = tx
                 .query_row(
                     "SELECT 1 FROM relations WHERE source_id = ?1 AND target_id = ?2 AND type = ?3",
-                    params![input.source_id, input.target_id, input.rel_type.as_str()],
+                    params![source_id, target_id, input.rel_type.as_str()],
                     |_| Ok(true),
                 )
                 .optional()?
@@ -908,8 +966,8 @@ fn apply_single_op_tx(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     id,
-                    input.source_id,
-                    input.target_id,
+                    source_id,
+                    target_id,
                     input.rel_type.as_str(),
                     serde_json::to_string(&props)?,
                     now
@@ -917,8 +975,8 @@ fn apply_single_op_tx(
             )?;
             let rel = Relation {
                 id: id.clone(),
-                source_id: input.source_id,
-                target_id: input.target_id,
+                source_id,
+                target_id,
                 rel_type: input.rel_type,
                 properties_json: props,
                 created_at: now.to_string(),

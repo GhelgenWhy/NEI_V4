@@ -60,6 +60,8 @@ nei --vault "D:\NEI_Vault" proposal apply <proposal_id> --approve
 
 Supported `kind` values: `entity.create`, `entity.update`, `entity.archive`, `task.transition`, `relation.create`, `relation.delete`.
 
+Inside a single proposal, `relation.create` may reference an entity created earlier in the same proposal using `"$ref:<operation_id>"` in `source_id` or `target_id` (for example `"source_id": "$ref:create-proj", "target_id": "$ref:create-task-1"`), enabling atomic parent/child hierarchy creation.
+
 ---
 
 ## 2. MCP Stdio Server
