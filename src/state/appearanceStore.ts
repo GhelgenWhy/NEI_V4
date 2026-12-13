@@ -63,7 +63,7 @@ let vaultPersistTimer: number | null = null;
 
 interface AppearanceState {
   config: AppearanceConfig;
-  lastDarkPreset: "midnight" | "graphite";
+  lastDarkPreset: ThemePresetId;
   vaultConnected: boolean;
   vaultHydrated: boolean;
   saveStatus: "idle" | "saving" | "saved" | "error";
@@ -96,7 +96,7 @@ async function persistToVault(config: AppearanceConfig, set: (partial: Partial<A
 
 export const useAppearanceStore = create<AppearanceState>((set, get) => ({
   config: initial.config,
-  lastDarkPreset: initial.config.preset === "midnight" ? "midnight" : "graphite",
+  lastDarkPreset: initial.config.colorScheme === "dark" ? initial.config.preset : "graphite",
   vaultConnected: false,
   vaultHydrated: false,
   saveStatus: "idle",
@@ -108,8 +108,7 @@ export const useAppearanceStore = create<AppearanceState>((set, get) => ({
     writeLocalAppearance(normalized);
 
     const lastDarkPreset =
-      normalized.colorScheme === "dark" &&
-      (normalized.preset === "midnight" || normalized.preset === "graphite")
+      normalized.colorScheme === "dark"
         ? normalized.preset
         : get().lastDarkPreset;
 
@@ -293,7 +292,7 @@ export const useAppearanceStore = create<AppearanceState>((set, get) => ({
         set({
           config: normalized,
           lastDarkPreset:
-            normalized.preset === "midnight" ? "midnight" : "graphite",
+            normalized.colorScheme === "dark" ? normalized.preset : get().lastDarkPreset,
           vaultHydrated: true,
           saveStatus: "saved",
           saveError: null,

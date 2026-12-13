@@ -46,8 +46,18 @@ describe("Appearance Page & Live Customization", () => {
     await user.click(within(presetRegion).getByRole("button", { name: /Midnight/i }));
     expect(document.documentElement.getAttribute("data-theme-preset")).toBe("midnight");
 
+    // Switch to VS Code & DSH ported presets
+    await user.click(within(presetRegion).getByRole("button", { name: /^Andromeda\b/i }));
+    expect(document.documentElement.getAttribute("data-theme-preset")).toBe("andromeda");
+    await user.click(within(presetRegion).getByRole("button", { name: /^Monokai\b/i }));
+    expect(document.documentElement.getAttribute("data-theme-preset")).toBe("monokai");
+    await user.click(within(presetRegion).getByRole("button", { name: /^DSH Default\b/i }));
+    expect(document.documentElement.getAttribute("data-theme-preset")).toBe("dsh-default");
+    await user.click(within(presetRegion).getByRole("button", { name: /^Claude Dark\b/i }));
+    expect(document.documentElement.getAttribute("data-theme-preset")).toBe("claude-dark");
+
     // Switch to Light preset
-    await user.click(within(presetRegion).getByRole("button", { name: /Light/i }));
+    await user.click(within(presetRegion).getByRole("button", { name: /^Light\b/i }));
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(document.documentElement.getAttribute("data-theme-preset")).toBe("light");
 

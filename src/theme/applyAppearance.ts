@@ -138,7 +138,7 @@ export function applyAppearanceToDom(config: AppearanceConfig): void {
 }
 
 function isPresetId(value: unknown): value is ThemePresetId {
-  return value === "midnight" || value === "graphite" || value === "light";
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(THEME_PRESETS, value);
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {

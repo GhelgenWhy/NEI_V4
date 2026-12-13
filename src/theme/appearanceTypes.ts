@@ -1,6 +1,20 @@
 import type { EntityType, RelationType } from "../api/tauri";
 
-export type ThemePresetId = "midnight" | "graphite" | "light";
+export type ThemePresetId =
+  | "midnight"
+  | "graphite"
+  | "light"
+  | "andromeda"
+  | "kawaii"
+  | "github-dark"
+  | "github-light"
+  | "monokai"
+  | "dsh-default"
+  | "codex-dark"
+  | "claude-dark"
+  | "claude-light";
+
+export type ThemePresetGroup = "built-in" | "vscode" | "dsh";
 export type ColorScheme = "dark" | "light";
 
 export type NodeSize = "compact" | "medium" | "large";

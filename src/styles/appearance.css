@@ -91,10 +91,31 @@
   max-width: 210px;
 }
 
+.preset-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.preset-group-title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
 .preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: var(--space-3);
+}
+
+.preset-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .preset-card {

@@ -45,6 +45,41 @@ describe("Theme & Appearance Engine", () => {
     );
   });
 
+  it("applies all VS Code and DSH ported theme presets cleanly and preserves lastDarkPreset across light toggle", () => {
+    const store = useAppearanceStore.getState();
+    const portedIds = [
+      "andromeda",
+      "kawaii",
+      "github-dark",
+      "github-light",
+      "monokai",
+      "dsh-default",
+      "codex-dark",
+      "claude-dark",
+      "claude-light",
+    ] as const;
+
+    for (const id of portedIds) {
+      store.applyPreset(id);
+      const cfg = useAppearanceStore.getState().config;
+      expect(cfg.preset).toBe(id);
+      expect(cfg.colorScheme).toBe(THEME_PRESETS[id].colorScheme);
+      expect(document.documentElement.getAttribute("data-theme-preset")).toBe(id);
+      expect(document.documentElement.style.getPropertyValue("--bg-app")).toBe(
+        THEME_PRESETS[id].palette.bgApp,
+      );
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe(
+        THEME_PRESETS[id].palette.accent,
+      );
+    }
+
+    store.applyPreset("monokai");
+    store.syncColorScheme("light");
+    expect(useAppearanceStore.getState().config.preset).toBe("light");
+    store.syncColorScheme("dark");
+    expect(useAppearanceStore.getState().config.preset).toBe("monokai");
+  });
+
   it("writes custom entity colors, edge metrics, and node geometry tokens to CSS variables", () => {
     const cfg = createDefaultAppearance("midnight");
     cfg.entityColors.project = "#12ab34";

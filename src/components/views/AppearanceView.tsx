@@ -16,9 +16,8 @@ import {
   type NodeDensity,
   type NodeShape,
   type NodeSize,
-  type ThemePresetId,
 } from "../../theme/appearanceTypes";
-import { THEME_PRESETS } from "../../theme/presets";
+import { THEME_PRESET_GROUPS, THEME_PRESETS } from "../../theme/presets";
 import { EntityTypeBadge } from "../EntityTypeBadge";
 
 function previewEdgePath(
@@ -312,37 +311,45 @@ export function AppearanceView() {
           <div>
             <h2 className="appearance-section-title">Theme Presets</h2>
             <p className="appearance-section-desc">
-              Choose a calibrated base theme or customize any token below.
+              NEI built-in themes, VS Code ports (Andromeda, Kawaii, GitHub, Monokai), and DSH / Codex UI themes.
             </p>
           </div>
         </div>
-        <div className="preset-grid">
-          {(["midnight", "graphite", "light"] as ThemePresetId[]).map((presetId) => {
-            const p = THEME_PRESETS[presetId];
-            const active = config.preset === presetId;
-            return (
-              <button
-                key={presetId}
-                type="button"
-                className={`preset-card ${active ? "is-active" : ""}`}
-                aria-pressed={active}
-                onClick={() => applyPreset(presetId)}
-              >
-                <div className="preset-card-top">
-                  <strong>{p.name}</strong>
-                  {active && <Check size={14} aria-hidden="true" />}
-                </div>
-                <p className="preset-card-desc">{p.description}</p>
-                <div className="preset-swatches" aria-hidden="true">
-                  <span style={{ backgroundColor: p.palette.bgApp }} title="App background" />
-                  <span style={{ backgroundColor: p.palette.bgPanel }} title="Panel surface" />
-                  <span style={{ backgroundColor: p.palette.accent }} title="Accent" />
-                  <span style={{ backgroundColor: p.palette.textPrimary }} title="Text" />
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        {THEME_PRESET_GROUPS.map((group) => (
+          <div key={group.id} className="preset-group">
+            <h3 className="preset-group-title">{group.label}</h3>
+            <div className="preset-grid">
+              {group.presets.map((presetId) => {
+                const p = THEME_PRESETS[presetId];
+                const active = config.preset === presetId;
+                return (
+                  <button
+                    key={presetId}
+                    type="button"
+                    className={`preset-card ${active ? "is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => applyPreset(presetId)}
+                  >
+                    <div className="preset-card-top">
+                      <strong>{p.name}</strong>
+                      <span className="preset-card-badges">
+                        <span className="status-badge">{p.colorScheme}</span>
+                        {active && <Check size={14} aria-hidden="true" />}
+                      </span>
+                    </div>
+                    <p className="preset-card-desc">{p.description}</p>
+                    <div className="preset-swatches" aria-hidden="true">
+                      <span style={{ backgroundColor: p.palette.bgApp }} title="App background" />
+                      <span style={{ backgroundColor: p.palette.bgPanel }} title="Panel surface" />
+                      <span style={{ backgroundColor: p.palette.accent }} title="Accent" />
+                      <span style={{ backgroundColor: p.palette.textPrimary }} title="Text" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </section>
 
       {/* Surface & Accent Palette */}
