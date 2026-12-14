@@ -27,6 +27,7 @@ describe("viewFiltersStore", () => {
       relationTypes: [],
       includeArchived: true,
       showDeactivated: true,
+      showClosed: false,
       focusDepth: 3,
     });
   });
@@ -81,6 +82,7 @@ describe("viewFiltersStore", () => {
       relationTypes: ["contains"],
       includeArchived: true,
       showDeactivated: false,
+      showClosed: false,
       focusDepth: 2,
     });
   });

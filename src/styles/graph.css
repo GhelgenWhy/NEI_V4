@@ -393,6 +393,46 @@
   font-weight: 600;
 }
 
+.nei-node-status.state-in_progress {
+  color: var(--status-progress, var(--accent));
+  font-weight: 600;
+}
+
+.nei-node-status.state-completed,
+.nei-node-status.state-done {
+  color: var(--status-done, var(--status-ready));
+  font-weight: 600;
+}
+
+.nei-node-status.state-on_hold,
+.nei-node-status.state-inactive {
+  color: var(--status-hold, var(--text-muted));
+}
+
+.nei-node-status.state-cancelled {
+  color: var(--status-cancelled, var(--status-blocked));
+  text-decoration: line-through;
+}
+
+.nei-node.state-completed,
+.nei-node.state-done {
+  opacity: 0.78;
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.nei-node.state-cancelled,
+.nei-node.state-inactive,
+.nei-node.state-on_hold {
+  opacity: 0.64;
+  border-style: dotted;
+  border-left-style: solid;
+}
+
+.nei-node.state-cancelled .nei-node-title {
+  text-decoration: line-through;
+}
+
 .nei-node-title {
   font-size: var(--node-title-size, 13px);
   font-weight: 600;

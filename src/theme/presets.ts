@@ -657,6 +657,8 @@ export function createDefaultAppearance(preset: ThemePresetId = "graphite"): App
       minimizeCrossings: true,
       autoPortSelection: true,
       semanticZoom: true,
+      farZoomThreshold: 0.52,
+      nearZoomThreshold: 1.05,
     },
   };
 }

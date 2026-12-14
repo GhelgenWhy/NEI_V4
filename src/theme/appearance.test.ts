@@ -180,4 +180,26 @@ describe("Theme & Appearance Engine", () => {
     getSpy.mockRestore();
     setSpy.mockRestore();
   });
+
+  it("normalizes and preserves semantic zoom threshold bounds across JSON round-trip", () => {
+    const raw = JSON.stringify({
+      preset: "graphite",
+      graph: {
+        farZoomThreshold: 0.45,
+        nearZoomThreshold: 1.35,
+      },
+    });
+    const parsed = parseImportedAppearanceJson(raw);
+    expect(parsed.graph.farZoomThreshold).toBe(0.45);
+    expect(parsed.graph.nearZoomThreshold).toBe(1.35);
+
+    const invalidBounds = parseImportedAppearanceJson(
+      JSON.stringify({
+        preset: "graphite",
+        graph: { farZoomThreshold: 0.85, nearZoomThreshold: 0.5 },
+      }),
+    );
+    expect(invalidBounds.graph.farZoomThreshold).toBe(0.85);
+    expect(invalidBounds.graph.nearZoomThreshold).toBeGreaterThanOrEqual(0.95);
+  });
 });

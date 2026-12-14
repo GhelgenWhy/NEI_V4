@@ -1,3 +1,5 @@
+use std::collections::{HashSet, VecDeque};
+
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -471,6 +473,66 @@ pub fn unarchive_entity(
     set_archived_state(vault, id, false, expected_revision, actor)
 }
 
+fn collect_exclusive_descendants_conn(conn: &Connection, root_id: &str) -> DomainResult<Vec<String>> {
+    let mut cascade_set: HashSet<String> = HashSet::from([root_id.to_string()]);
+    let mut ordered: Vec<String> = Vec::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+
+    let mut child_stmt = conn.prepare_cached(
+        "SELECT target_id FROM relations WHERE source_id = ?1 AND type = 'contains' ORDER BY created_at ASC, id ASC",
+    )?;
+    let mut parent_stmt = conn.prepare_cached(
+        "SELECT source_id FROM relations WHERE target_id = ?1 AND type = 'contains'",
+    )?;
+
+    for row in child_stmt.query_map([root_id], |r| r.get::<_, String>(0))? {
+        queue.push_back(row?);
+    }
+
+    while let Some(child_id) = queue.pop_front() {
+        if cascade_set.contains(&child_id) {
+            continue;
+        }
+        let parents: Vec<String> = parent_stmt
+            .query_map([&child_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !parents.is_empty() && parents.iter().all(|p| cascade_set.contains(p)) {
+            cascade_set.insert(child_id.clone());
+            ordered.push(child_id.clone());
+            for next_row in child_stmt.query_map([&child_id], |r| r.get::<_, String>(0))? {
+                queue.push_back(next_row?);
+            }
+        }
+    }
+
+    Ok(ordered)
+}
+
+fn collect_all_descendants_conn(conn: &Connection, root_id: &str) -> DomainResult<Vec<String>> {
+    let mut visited: HashSet<String> = HashSet::from([root_id.to_string()]);
+    let mut ordered: Vec<String> = Vec::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+
+    let mut child_stmt = conn.prepare_cached(
+        "SELECT target_id FROM relations WHERE source_id = ?1 AND type = 'contains' ORDER BY created_at ASC, id ASC",
+    )?;
+    for row in child_stmt.query_map([root_id], |r| r.get::<_, String>(0))? {
+        queue.push_back(row?);
+    }
+
+    while let Some(child_id) = queue.pop_front() {
+        if !visited.insert(child_id.clone()) {
+            continue;
+        }
+        ordered.push(child_id.clone());
+        for next_row in child_stmt.query_map([&child_id], |r| r.get::<_, String>(0))? {
+            queue.push_back(next_row?);
+        }
+    }
+
+    Ok(ordered)
+}
+
 pub fn deactivate_entity(
     vault: &Vault,
     id: &str,
@@ -488,45 +550,70 @@ pub fn deactivate_entity(
         )));
     }
 
-    let mut props = before
-        .entity
-        .properties_json
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    props.insert("deactivated".to_string(), Value::Bool(true));
+    let descendants = collect_exclusive_descendants_conn(&tx, id)?;
+    let now = now_utc_rfc3339();
+    let mut entries = Vec::new();
 
-    let next_status = if before.entity.entity_type != EntityType::Task
-        && before.entity.status == "active"
-    {
-        "on_hold".to_string()
-    } else {
-        before.entity.status.clone()
+    let apply_deactivate = |conn: &Connection,
+                            target: &EntityWithDetails,
+                            cascaded_root: Option<&str>|
+     -> DomainResult<EntityWithDetails> {
+        let mut props = target
+            .entity
+            .properties_json
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        props.insert("deactivated".to_string(), Value::Bool(true));
+        if let Some(root) = cascaded_root {
+            props.insert("cascaded_from".to_string(), Value::String(root.to_string()));
+        }
+        let next_status = if target.entity.entity_type != EntityType::Task
+            && target.entity.status == "active"
+        {
+            "on_hold".to_string()
+        } else {
+            target.entity.status.clone()
+        };
+        let new_revision = target.entity.revision + 1;
+        let props_str = serde_json::to_string(&Value::Object(props))?;
+        conn.execute(
+            "UPDATE entities
+             SET status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+             WHERE id = ?5",
+            params![next_status, props_str, now, new_revision, target.entity.id],
+        )?;
+        fetch_entity_conn(conn, &target.entity.id)
     };
 
-    let now = now_utc_rfc3339();
-    let new_revision = before.entity.revision + 1;
-    let props_str = serde_json::to_string(&Value::Object(props))?;
+    let after = apply_deactivate(&tx, &before, None)?;
+    entries.push(ChangeEntry {
+        entity_or_relation_id: id.to_string(),
+        operation: "entity.deactivate".to_string(),
+        before_json: Some(serde_json::to_value(&before)?),
+        after_json: Some(serde_json::to_value(&after)?),
+    });
 
-    tx.execute(
-        "UPDATE entities
-         SET status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
-         WHERE id = ?5",
-        params![next_status, props_str, now, new_revision, id],
-    )?;
+    for desc_id in descendants {
+        if let Ok(desc_before) = fetch_entity_conn(&tx, &desc_id) {
+            if !is_entity_deactivated(&desc_before.entity) {
+                let desc_after = apply_deactivate(&tx, &desc_before, Some(id))?;
+                entries.push(ChangeEntry {
+                    entity_or_relation_id: desc_id,
+                    operation: "entity.deactivate".to_string(),
+                    before_json: Some(serde_json::to_value(&desc_before)?),
+                    after_json: Some(serde_json::to_value(&desc_after)?),
+                });
+            }
+        }
+    }
 
-    let after = fetch_entity_conn(&tx, id)?;
     record_change_set(
         &tx,
         actor,
         None,
         &format!("Deactivated {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
-        &[ChangeEntry {
-            entity_or_relation_id: id.to_string(),
-            operation: "entity.deactivate".to_string(),
-            before_json: Some(serde_json::to_value(&before)?),
-            after_json: Some(serde_json::to_value(&after)?),
-        }],
+        &entries,
     )?;
 
     tx.commit()?;
@@ -550,45 +637,72 @@ pub fn activate_entity(
         )));
     }
 
-    let mut props = before
-        .entity
-        .properties_json
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    props.remove("deactivated");
+    let descendants = collect_all_descendants_conn(&tx, id)?;
+    let now = now_utc_rfc3339();
+    let mut entries = Vec::new();
 
-    let next_status = if before.entity.entity_type != EntityType::Task
-        && matches!(before.entity.status.as_str(), "on_hold" | "archived")
-    {
-        "active".to_string()
-    } else {
-        before.entity.status.clone()
+    let apply_activate = |conn: &Connection,
+                          target: &EntityWithDetails|
+     -> DomainResult<EntityWithDetails> {
+        let mut props = target
+            .entity
+            .properties_json
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        props.remove("deactivated");
+        props.remove("cascaded_from");
+        let next_status = if target.entity.entity_type != EntityType::Task
+            && matches!(target.entity.status.as_str(), "on_hold" | "archived")
+        {
+            "active".to_string()
+        } else {
+            target.entity.status.clone()
+        };
+        let new_revision = target.entity.revision + 1;
+        let props_str = serde_json::to_string(&Value::Object(props))?;
+        conn.execute(
+            "UPDATE entities
+             SET status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+             WHERE id = ?5",
+            params![next_status, props_str, now, new_revision, target.entity.id],
+        )?;
+        fetch_entity_conn(conn, &target.entity.id)
     };
 
-    let now = now_utc_rfc3339();
-    let new_revision = before.entity.revision + 1;
-    let props_str = serde_json::to_string(&Value::Object(props))?;
+    let after = apply_activate(&tx, &before)?;
+    entries.push(ChangeEntry {
+        entity_or_relation_id: id.to_string(),
+        operation: "entity.activate".to_string(),
+        before_json: Some(serde_json::to_value(&before)?),
+        after_json: Some(serde_json::to_value(&after)?),
+    });
 
-    tx.execute(
-        "UPDATE entities
-         SET status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
-         WHERE id = ?5",
-        params![next_status, props_str, now, new_revision, id],
-    )?;
+    for desc_id in descendants {
+        if let Ok(desc_before) = fetch_entity_conn(&tx, &desc_id) {
+            let cascaded_from = desc_before
+                .entity
+                .properties_json
+                .get("cascaded_from")
+                .and_then(|v| v.as_str());
+            if is_entity_deactivated(&desc_before.entity) && cascaded_from == Some(id) {
+                let desc_after = apply_activate(&tx, &desc_before)?;
+                entries.push(ChangeEntry {
+                    entity_or_relation_id: desc_id,
+                    operation: "entity.activate".to_string(),
+                    before_json: Some(serde_json::to_value(&desc_before)?),
+                    after_json: Some(serde_json::to_value(&desc_after)?),
+                });
+            }
+        }
+    }
 
-    let after = fetch_entity_conn(&tx, id)?;
     record_change_set(
         &tx,
         actor,
         None,
         &format!("Activated {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
-        &[ChangeEntry {
-            entity_or_relation_id: id.to_string(),
-            operation: "entity.activate".to_string(),
-            before_json: Some(serde_json::to_value(&before)?),
-            after_json: Some(serde_json::to_value(&after)?),
-        }],
+        &entries,
     )?;
 
     tx.commit()?;
@@ -612,37 +726,63 @@ pub fn trash_entity(
         )));
     }
 
+    let descendants = collect_exclusive_descendants_conn(&tx, id)?;
     let now = now_utc_rfc3339();
-    let mut props = before
-        .entity
-        .properties_json
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    props.insert("trashed_at".to_string(), Value::String(now.clone()));
+    let mut entries = Vec::new();
 
-    let new_revision = before.entity.revision + 1;
-    let props_str = serde_json::to_string(&Value::Object(props))?;
+    let apply_trash = |conn: &Connection,
+                       target: &EntityWithDetails,
+                       cascaded_root: Option<&str>|
+     -> DomainResult<EntityWithDetails> {
+        let mut props = target
+            .entity
+            .properties_json
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        props.insert("trashed_at".to_string(), Value::String(now.clone()));
+        if let Some(root) = cascaded_root {
+            props.insert("cascaded_from".to_string(), Value::String(root.to_string()));
+        }
+        let new_revision = target.entity.revision + 1;
+        let props_str = serde_json::to_string(&Value::Object(props))?;
+        conn.execute(
+            "UPDATE entities
+             SET archived_at = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+             WHERE id = ?5",
+            params![now, props_str, now, new_revision, target.entity.id],
+        )?;
+        fetch_entity_conn(conn, &target.entity.id)
+    };
 
-    tx.execute(
-        "UPDATE entities
-         SET archived_at = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
-         WHERE id = ?5",
-        params![now, props_str, now, new_revision, id],
-    )?;
+    let after = apply_trash(&tx, &before, None)?;
+    entries.push(ChangeEntry {
+        entity_or_relation_id: id.to_string(),
+        operation: "entity.trash".to_string(),
+        before_json: Some(serde_json::to_value(&before)?),
+        after_json: Some(serde_json::to_value(&after)?),
+    });
 
-    let after = fetch_entity_conn(&tx, id)?;
+    for desc_id in descendants {
+        if let Ok(desc_before) = fetch_entity_conn(&tx, &desc_id) {
+            if !is_entity_trashed(&desc_before.entity) {
+                let desc_after = apply_trash(&tx, &desc_before, Some(id))?;
+                entries.push(ChangeEntry {
+                    entity_or_relation_id: desc_id,
+                    operation: "entity.trash".to_string(),
+                    before_json: Some(serde_json::to_value(&desc_before)?),
+                    after_json: Some(serde_json::to_value(&desc_after)?),
+                });
+            }
+        }
+    }
+
     record_change_set(
         &tx,
         actor,
         None,
         &format!("Trashed {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
-        &[ChangeEntry {
-            entity_or_relation_id: id.to_string(),
-            operation: "entity.trash".to_string(),
-            before_json: Some(serde_json::to_value(&before)?),
-            after_json: Some(serde_json::to_value(&after)?),
-        }],
+        &entries,
     )?;
 
     tx.commit()?;
@@ -666,47 +806,74 @@ pub fn restore_entity(
         )));
     }
 
-    let mut props = before
-        .entity
-        .properties_json
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    props.remove("trashed_at");
-    props.remove("deactivated");
+    let descendants = collect_all_descendants_conn(&tx, id)?;
+    let now = now_utc_rfc3339();
+    let mut entries = Vec::new();
 
-    let next_status = if before.entity.entity_type != EntityType::Task
-        && matches!(before.entity.status.as_str(), "archived" | "on_hold")
-    {
-        "active".to_string()
-    } else {
-        before.entity.status.clone()
+    let apply_restore = |conn: &Connection,
+                         target: &EntityWithDetails|
+     -> DomainResult<EntityWithDetails> {
+        let mut props = target
+            .entity
+            .properties_json
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        props.remove("trashed_at");
+        props.remove("deactivated");
+        props.remove("cascaded_from");
+        let next_status = if target.entity.entity_type != EntityType::Task
+            && matches!(target.entity.status.as_str(), "archived" | "on_hold")
+        {
+            "active".to_string()
+        } else {
+            target.entity.status.clone()
+        };
+        let new_revision = target.entity.revision + 1;
+        let props_str = serde_json::to_string(&Value::Object(props))?;
+        conn.execute(
+            "UPDATE entities
+             SET archived_at = NULL, status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
+             WHERE id = ?5",
+            params![next_status, props_str, now, new_revision, target.entity.id],
+        )?;
+        sync_fts_entity(conn, &target.entity.id)?;
+        fetch_entity_conn(conn, &target.entity.id)
     };
 
-    let now = now_utc_rfc3339();
-    let new_revision = before.entity.revision + 1;
-    let props_str = serde_json::to_string(&Value::Object(props))?;
+    let after = apply_restore(&tx, &before)?;
+    entries.push(ChangeEntry {
+        entity_or_relation_id: id.to_string(),
+        operation: "entity.restore".to_string(),
+        before_json: Some(serde_json::to_value(&before)?),
+        after_json: Some(serde_json::to_value(&after)?),
+    });
 
-    tx.execute(
-        "UPDATE entities
-         SET archived_at = NULL, status = ?1, properties_json = ?2, updated_at = ?3, revision = ?4
-         WHERE id = ?5",
-        params![next_status, props_str, now, new_revision, id],
-    )?;
+    for desc_id in descendants {
+        if let Ok(desc_before) = fetch_entity_conn(&tx, &desc_id) {
+            let cascaded_from = desc_before
+                .entity
+                .properties_json
+                .get("cascaded_from")
+                .and_then(|v| v.as_str());
+            if is_entity_trashed(&desc_before.entity) && cascaded_from == Some(id) {
+                let desc_after = apply_restore(&tx, &desc_before)?;
+                entries.push(ChangeEntry {
+                    entity_or_relation_id: desc_id,
+                    operation: "entity.restore".to_string(),
+                    before_json: Some(serde_json::to_value(&desc_before)?),
+                    after_json: Some(serde_json::to_value(&desc_after)?),
+                });
+            }
+        }
+    }
 
-    sync_fts_entity(&tx, id)?;
-    let after = fetch_entity_conn(&tx, id)?;
     record_change_set(
         &tx,
         actor,
         None,
         &format!("Restored {} '{}'", after.entity.entity_type.as_str(), after.entity.title),
-        &[ChangeEntry {
-            entity_or_relation_id: id.to_string(),
-            operation: "entity.restore".to_string(),
-            before_json: Some(serde_json::to_value(&before)?),
-            after_json: Some(serde_json::to_value(&after)?),
-        }],
+        &entries,
     )?;
 
     tx.commit()?;
@@ -730,8 +897,31 @@ pub fn delete_entity_permanently(
         )));
     }
 
+    let mut descendants = collect_exclusive_descendants_conn(&tx, id)?;
+    descendants.reverse();
+    let mut entries = Vec::new();
+
+    for desc_id in descendants {
+        if let Ok(desc_before) = fetch_entity_conn(&tx, &desc_id) {
+            tx.execute("DELETE FROM fts_entities WHERE entity_id = ?1", [&desc_id])?;
+            tx.execute("DELETE FROM entities WHERE id = ?1", [&desc_id])?;
+            entries.push(ChangeEntry {
+                entity_or_relation_id: desc_id,
+                operation: "entity.delete_permanent".to_string(),
+                before_json: Some(serde_json::to_value(&desc_before)?),
+                after_json: None,
+            });
+        }
+    }
+
     tx.execute("DELETE FROM fts_entities WHERE entity_id = ?1", [id])?;
     tx.execute("DELETE FROM entities WHERE id = ?1", [id])?;
+    entries.push(ChangeEntry {
+        entity_or_relation_id: id.to_string(),
+        operation: "entity.delete_permanent".to_string(),
+        before_json: Some(serde_json::to_value(&before)?),
+        after_json: None,
+    });
 
     record_change_set(
         &tx,
@@ -742,12 +932,7 @@ pub fn delete_entity_permanently(
             before.entity.entity_type.as_str(),
             before.entity.title
         ),
-        &[ChangeEntry {
-            entity_or_relation_id: id.to_string(),
-            operation: "entity.delete_permanent".to_string(),
-            before_json: Some(serde_json::to_value(&before)?),
-            after_json: None,
-        }],
+        &entries,
     )?;
 
     tx.commit()?;
@@ -772,21 +957,90 @@ fn set_archived_state(
         )));
     }
 
+    let descendants = if archived {
+        collect_exclusive_descendants_conn(&tx, id)?
+    } else {
+        collect_all_descendants_conn(&tx, id)?
+    };
     let now = now_utc_rfc3339();
-    let archived_at = if archived { Some(now.clone()) } else { None };
-    let new_revision = before.entity.revision + 1;
-
-    tx.execute(
-        "UPDATE entities SET archived_at = ?1, updated_at = ?2, revision = ?3 WHERE id = ?4",
-        params![archived_at, now, new_revision, id],
-    )?;
-
-    let after = fetch_entity_conn(&tx, id)?;
     let op = if archived {
         "entity.archive"
     } else {
         "entity.unarchive"
     };
+    let mut entries = Vec::new();
+
+    let apply_archive = |conn: &Connection,
+                         target: &EntityWithDetails,
+                         cascaded_root: Option<&str>|
+     -> DomainResult<EntityWithDetails> {
+        let mut props = target
+            .entity
+            .properties_json
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        if archived {
+            if let Some(root) = cascaded_root {
+                props.insert("cascaded_from".to_string(), Value::String(root.to_string()));
+            }
+        } else {
+            props.remove("cascaded_from");
+        }
+        let archived_at = if archived { Some(now.clone()) } else { None };
+        let new_revision = target.entity.revision + 1;
+        let props_str = serde_json::to_string(&Value::Object(props))?;
+        conn.execute(
+            "UPDATE entities SET archived_at = ?1, properties_json = ?2, updated_at = ?3, revision = ?4 WHERE id = ?5",
+            params![archived_at, props_str, now, new_revision, target.entity.id],
+        )?;
+        if !archived {
+            sync_fts_entity(conn, &target.entity.id)?;
+        }
+        fetch_entity_conn(conn, &target.entity.id)
+    };
+
+    let after = apply_archive(&tx, &before, None)?;
+    entries.push(ChangeEntry {
+        entity_or_relation_id: id.to_string(),
+        operation: op.to_string(),
+        before_json: Some(serde_json::to_value(&before)?),
+        after_json: Some(serde_json::to_value(&after)?),
+    });
+
+    for desc_id in descendants {
+        if let Ok(desc_before) = fetch_entity_conn(&tx, &desc_id) {
+            if archived {
+                if desc_before.entity.archived_at.is_none() {
+                    let desc_after = apply_archive(&tx, &desc_before, Some(id))?;
+                    entries.push(ChangeEntry {
+                        entity_or_relation_id: desc_id,
+                        operation: op.to_string(),
+                        before_json: Some(serde_json::to_value(&desc_before)?),
+                        after_json: Some(serde_json::to_value(&desc_after)?),
+                    });
+                }
+            } else {
+                let cascaded_from = desc_before
+                    .entity
+                    .properties_json
+                    .get("cascaded_from")
+                    .and_then(|v| v.as_str());
+                if desc_before.entity.archived_at.is_some()
+                    && !is_entity_trashed(&desc_before.entity)
+                    && cascaded_from == Some(id)
+                {
+                    let desc_after = apply_archive(&tx, &desc_before, None)?;
+                    entries.push(ChangeEntry {
+                        entity_or_relation_id: desc_id,
+                        operation: op.to_string(),
+                        before_json: Some(serde_json::to_value(&desc_before)?),
+                        after_json: Some(serde_json::to_value(&desc_after)?),
+                    });
+                }
+            }
+        }
+    }
 
     record_change_set(
         &tx,
@@ -798,12 +1052,7 @@ fn set_archived_state(
             after.entity.entity_type.as_str(),
             after.entity.title
         ),
-        &[ChangeEntry {
-            entity_or_relation_id: id.to_string(),
-            operation: op.to_string(),
-            before_json: Some(serde_json::to_value(&before)?),
-            after_json: Some(serde_json::to_value(&after)?),
-        }],
+        &entries,
     )?;
 
     tx.commit()?;

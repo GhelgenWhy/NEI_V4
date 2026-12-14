@@ -78,6 +78,10 @@ describe("Appearance Page & Live Customization", () => {
     fireEvent.change(opacitySlider, { target: { value: "0.55" } });
     expect(useAppearanceStore.getState().config.edge.opacity).toBe(0.55);
 
+    const nearZoomSlider = screen.getByLabelText("Detailed card zoom threshold");
+    fireEvent.change(nearZoomSlider, { target: { value: "1.4" } });
+    expect(useAppearanceStore.getState().config.graph.nearZoomThreshold).toBe(1.4);
+
     // Import JSON validation + valid apply
     const jsonBox = screen.getByLabelText("Theme JSON input");
     await user.type(jsonBox, "invalid-json");

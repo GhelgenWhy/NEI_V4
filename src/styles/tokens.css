@@ -16,6 +16,10 @@
   --status-ready: #6b9e78;
   --status-blocked: #c76d6d;
   --status-waiting: #c9a35e;
+  --status-progress: #5b9bd5;
+  --status-hold: #9ca3af;
+  --status-done: #4fa88f;
+  --status-cancelled: #8b7575;
   --focus-ring: #7896c8;
 
   --entity-area: #5b8def;
@@ -69,6 +73,10 @@
   --status-ready: #2f7a44;
   --status-blocked: #b54545;
   --status-waiting: #9a6c1f;
+  --status-progress: #2563eb;
+  --status-hold: #6b7280;
+  --status-done: #1f7a62;
+  --status-cancelled: #8c5252;
   --focus-ring: #3b66b0;
 
   --entity-area: #315fc4;

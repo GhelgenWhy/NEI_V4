@@ -1,14 +1,15 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 
 use crate::db::Vault;
 use crate::error::DomainResult;
 use crate::model::{
-    validate_date_only, AvailableTaskItem, EntityFilter, EntityType, ProjectOverview,
-    TaskAvailabilityState, TodaySummary,
+    validate_date_only, AvailableTaskItem, Entity, EntityFilter, EntityType, ProjectOverview,
+    RelationFilter, RelationType, TaskAvailabilityState, TodaySummary,
 };
 use crate::service::entity::{is_entity_deactivated, list_entities};
+use crate::service::relation::list_relations;
 use crate::service::settings::get_setting;
 use crate::service::task_engine::{
     compute_project_next_action, effective_deadline_sort_key, list_available_tasks,
@@ -82,6 +83,42 @@ fn is_upcoming_within_7d(
     false
 }
 
+fn is_parent_closed_or_inactive(ent: &Entity) -> bool {
+    ent.archived_at.is_some()
+        || is_entity_deactivated(ent)
+        || matches!(
+            ent.status.as_str(),
+            "completed" | "cancelled" | "on_hold" | "archived"
+        )
+}
+
+fn has_only_closed_parents(
+    entity_id: &str,
+    contains_parents: &HashMap<String, Vec<String>>,
+    entities_by_id: &HashMap<String, Entity>,
+    visited: &mut HashSet<String>,
+) -> bool {
+    let Some(parents) = contains_parents.get(entity_id) else {
+        return false;
+    };
+    if parents.is_empty() {
+        return false;
+    }
+    if !visited.insert(entity_id.to_string()) {
+        return false;
+    }
+    let all_closed = parents.iter().all(|pid| {
+        if let Some(parent) = entities_by_id.get(pid) {
+            is_parent_closed_or_inactive(parent)
+                || has_only_closed_parents(pid, contains_parents, entities_by_id, visited)
+        } else {
+            false
+        }
+    });
+    visited.remove(entity_id);
+    all_closed
+}
+
 pub fn get_today_summary(
     vault: &Vault,
     now: DateTime<Utc>,
@@ -114,12 +151,51 @@ pub fn get_today_summary(
         now,
     )?;
 
+    let all_entities = list_entities(
+        vault,
+        EntityFilter {
+            include_archived: true,
+            limit: Some(5000),
+            ..Default::default()
+        },
+    )?;
+    let entities_by_id: HashMap<String, Entity> =
+        all_entities.into_iter().map(|e| (e.id.clone(), e)).collect();
+    let contains_rels = list_relations(
+        vault,
+        RelationFilter {
+            rel_type: Some(RelationType::Contains),
+            ..Default::default()
+        },
+    )?;
+    let mut contains_parents: HashMap<String, Vec<String>> = HashMap::new();
+    for rel in contains_rels {
+        contains_parents
+            .entry(rel.target_id)
+            .or_default()
+            .push(rel.source_id);
+    }
+
     let mut summary = TodaySummary::default();
 
     for item in all_tasks {
         if is_entity_deactivated(&item.entity) {
             continue;
         }
+        let mut visited = HashSet::new();
+        let closed_parent = has_only_closed_parents(
+            &item.entity.id,
+            &contains_parents,
+            &entities_by_id,
+            &mut visited,
+        );
+        if closed_parent {
+            if item.availability.state == TaskAvailabilityState::Done {
+                summary.done_recent.push(item);
+            }
+            continue;
+        }
+
         if focus_ids.contains(&item.entity.id) {
             summary.focus_tasks.push(item.clone());
         }
@@ -173,7 +249,13 @@ pub fn get_today_summary(
         },
     )?
     .into_iter()
-    .filter(|e| !is_entity_deactivated(e))
+    .filter(|e| {
+        if is_entity_deactivated(e) {
+            return false;
+        }
+        let mut visited = HashSet::new();
+        !has_only_closed_parents(&e.id, &contains_parents, &entities_by_id, &mut visited)
+    })
     .collect();
 
     Ok(summary)

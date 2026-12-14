@@ -249,24 +249,40 @@ export function normalizeAppearanceConfig(raw: unknown): AppearanceConfig {
           : base.edge.highlightConnected,
       colors: edgeColors,
     },
-    graph: {
-      layoutDirection:
-        graphRaw.layoutDirection === "horizontal" || graphRaw.layoutDirection === "vertical"
-          ? graphRaw.layoutDirection
-          : base.graph.layoutDirection,
-      minimizeCrossings:
-        typeof graphRaw.minimizeCrossings === "boolean"
-          ? graphRaw.minimizeCrossings
-          : base.graph.minimizeCrossings,
-      autoPortSelection:
-        typeof graphRaw.autoPortSelection === "boolean"
-          ? graphRaw.autoPortSelection
-          : base.graph.autoPortSelection,
-      semanticZoom:
-        typeof graphRaw.semanticZoom === "boolean"
-          ? graphRaw.semanticZoom
-          : base.graph.semanticZoom,
-    },
+    graph: (() => {
+      const farZoomThreshold = clampNumber(
+        graphRaw.farZoomThreshold,
+        0.25,
+        0.85,
+        base.graph.farZoomThreshold,
+      );
+      const nearZoomThreshold = clampNumber(
+        graphRaw.nearZoomThreshold,
+        Math.max(0.6, Number((farZoomThreshold + 0.1).toFixed(2))),
+        1.8,
+        base.graph.nearZoomThreshold,
+      );
+      return {
+        layoutDirection:
+          graphRaw.layoutDirection === "horizontal" || graphRaw.layoutDirection === "vertical"
+            ? graphRaw.layoutDirection
+            : base.graph.layoutDirection,
+        minimizeCrossings:
+          typeof graphRaw.minimizeCrossings === "boolean"
+            ? graphRaw.minimizeCrossings
+            : base.graph.minimizeCrossings,
+        autoPortSelection:
+          typeof graphRaw.autoPortSelection === "boolean"
+            ? graphRaw.autoPortSelection
+            : base.graph.autoPortSelection,
+        semanticZoom:
+          typeof graphRaw.semanticZoom === "boolean"
+            ? graphRaw.semanticZoom
+            : base.graph.semanticZoom,
+        farZoomThreshold,
+        nearZoomThreshold,
+      };
+    })(),
   };
 }
 

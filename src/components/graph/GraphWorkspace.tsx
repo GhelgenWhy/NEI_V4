@@ -70,14 +70,18 @@ const nodeTypes = {
 const CanvasZoomTierSync = memo(function CanvasZoomTierSync({
   canvasRef,
   semanticZoom,
+  farZoomThreshold,
+  nearZoomThreshold,
 }: {
   canvasRef: React.RefObject<HTMLDivElement | null>;
   semanticZoom: boolean;
+  farZoomThreshold: number;
+  nearZoomThreshold: number;
 }) {
   const zoomTier = useViewportStore((s) => {
     if (!semanticZoom) return "medium";
     const z = s.transform[2];
-    return z < 0.52 ? "far" : z >= 1.05 ? "near" : "medium";
+    return z < farZoomThreshold ? "far" : z >= nearZoomThreshold ? "near" : "medium";
   });
 
   useEffect(() => {
@@ -249,6 +253,7 @@ function GraphCanvasInner() {
     relationTypes: relationFilters,
     includeArchived,
     showDeactivated,
+    showClosed,
     focusDepth,
   } = graphFilters;
 
@@ -494,11 +499,54 @@ function GraphCanvasInner() {
     activeCollapsedCount,
   } = useMemo(() => {
     const boardHiddenSet = new Set(hiddenEntityIds);
-    const activeNodes = nodes.filter(
-      (n) =>
-        !boardHiddenSet.has(n.id) &&
-        (showDeactivated || !isEntityDeactivated(n.data.entity)),
-    );
+    const loadedNodeIds = new Set(nodes.map((n) => n.id));
+    const rawChildren = new Map<string, string[]>();
+    const rawParents = new Map<string, string[]>();
+    for (const rel of rawRelations) {
+      if (
+        rel.type === "contains" &&
+        loadedNodeIds.has(rel.source_id) &&
+        loadedNodeIds.has(rel.target_id)
+      ) {
+        const ch = rawChildren.get(rel.source_id) ?? [];
+        ch.push(rel.target_id);
+        rawChildren.set(rel.source_id, ch);
+
+        const pa = rawParents.get(rel.target_id) ?? [];
+        pa.push(rel.source_id);
+        rawParents.set(rel.target_id, pa);
+      }
+    }
+
+    const isClosedStatus = (st: string) =>
+      st === "completed" || st === "done" || st === "cancelled";
+
+    const cascadedHiddenSet = new Set<string>();
+    const hideQueue: string[] = [];
+    for (const n of nodes) {
+      const closedHidden = !showClosed && isClosedStatus(n.data.entity.status) && n.id !== focusRootId;
+      const deactHidden = !showDeactivated && isEntityDeactivated(n.data.entity);
+      if (boardHiddenSet.has(n.id) || closedHidden || deactHidden) {
+        cascadedHiddenSet.add(n.id);
+        for (const childId of rawChildren.get(n.id) ?? []) {
+          hideQueue.push(childId);
+        }
+      }
+    }
+
+    while (hideQueue.length > 0) {
+      const candidateId = hideQueue.shift()!;
+      if (cascadedHiddenSet.has(candidateId)) continue;
+      const parents = rawParents.get(candidateId) ?? [];
+      if (parents.length > 0 && parents.every((pid) => cascadedHiddenSet.has(pid))) {
+        cascadedHiddenSet.add(candidateId);
+        for (const grandChild of rawChildren.get(candidateId) ?? []) {
+          hideQueue.push(grandChild);
+        }
+      }
+    }
+
+    const activeNodes = nodes.filter((n) => !cascadedHiddenSet.has(n.id));
     const containsChildren = new Map<string, string[]>();
     const containsParents = new Map<string, string[]>();
     const presentNodeIds = new Set(activeNodes.map((n) => n.id));
@@ -650,7 +698,7 @@ function GraphCanvasInner() {
       visibleEdges: builtEdges,
       activeCollapsedCount: collapsedPresent,
     };
-  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse, handleQuickNoteSave, hiddenEntityIds, showDeactivated]);
+  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse, handleQuickNoteSave, hiddenEntityIds, showDeactivated, showClosed, focusRootId]);
 
   const handleNodeDragStop: OnNodeDrag<NeiFlowNode> = useCallback(
     async (_event, node, draggedNodes) => {
@@ -1023,6 +1071,7 @@ function GraphCanvasInner() {
         relation_types: next.relationTypes,
         include_archived: next.includeArchived,
         show_deactivated: next.showDeactivated,
+        show_closed: next.showClosed,
         focus_depth: next.focusDepth,
       };
       void workspaceUpdate(ws.id, { query_json: nextQuery })
@@ -1486,6 +1535,37 @@ function GraphCanvasInner() {
               <span>Show deactivated</span>
             </label>
 
+            <label className="graph-filter-chip">
+              <input
+                type="checkbox"
+                checked={showClosed}
+                onChange={(e) =>
+                  updateAndPersistGraphFilters({ showClosed: e.target.checked })
+                }
+              />
+              <span>Show closed / completed</span>
+            </label>
+
+            <label className="graph-filter-chip" title="Zoom scale where cards show detailed descriptions and metadata">
+              <span>Detail zoom &ge; {Math.round(appearance.graph.nearZoomThreshold * 100)}%</span>
+              <input
+                type="range"
+                min={0.6}
+                max={1.8}
+                step={0.05}
+                aria-label="Graph detail zoom threshold"
+                value={appearance.graph.nearZoomThreshold}
+                onChange={(e) =>
+                  updateGraphConfig({
+                    nearZoomThreshold: Math.max(
+                      Number(e.target.value),
+                      Number((appearance.graph.farZoomThreshold + 0.1).toFixed(2)),
+                    ),
+                  })
+                }
+              />
+            </label>
+
             <button
               type="button"
               className="graph-filter-mini-btn"
@@ -1564,6 +1644,8 @@ function GraphCanvasInner() {
           <CanvasZoomTierSync
             canvasRef={canvasWrapRef}
             semanticZoom={appearance.graph.semanticZoom}
+            farZoomThreshold={appearance.graph.farZoomThreshold}
+            nearZoomThreshold={appearance.graph.nearZoomThreshold}
           />
           <Background gap={24} size={1} color={appearance.palette.canvasGrid} />
           <Controls showInteractive={false} />

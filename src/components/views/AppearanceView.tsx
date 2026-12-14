@@ -575,6 +575,53 @@ export function AppearanceView() {
               }
             />
           </label>
+
+          <label className="control-group">
+            <span className="control-label">
+              Detailed card zoom (&ge; {Math.round(config.graph.nearZoomThreshold * 100)}%)
+            </span>
+            <input
+              type="range"
+              min={0.6}
+              max={1.8}
+              step={0.05}
+              aria-label="Detailed card zoom threshold"
+              value={config.graph.nearZoomThreshold}
+              onChange={(e) => {
+                const nextNear = Number(e.target.value);
+                updateGraphConfig({
+                  nearZoomThreshold: Math.max(
+                    nextNear,
+                    Number((config.graph.farZoomThreshold + 0.1).toFixed(2)),
+                  ),
+                });
+              }}
+            />
+          </label>
+
+          <label className="control-group">
+            <span className="control-label">
+              Compact overview zoom (&lt; {Math.round(config.graph.farZoomThreshold * 100)}%)
+            </span>
+            <input
+              type="range"
+              min={0.25}
+              max={0.85}
+              step={0.05}
+              aria-label="Compact zoom threshold"
+              value={config.graph.farZoomThreshold}
+              onChange={(e) => {
+                const nextFar = Number(e.target.value);
+                const minNear = Number((nextFar + 0.1).toFixed(2));
+                updateGraphConfig({
+                  farZoomThreshold: nextFar,
+                  ...(config.graph.nearZoomThreshold < minNear
+                    ? { nearZoomThreshold: minNear }
+                    : {}),
+                });
+              }}
+            />
+          </label>
         </div>
 
         <div className="appearance-toggles-row">

@@ -64,6 +64,8 @@ export interface GraphBehaviorConfig {
   minimizeCrossings: boolean;
   autoPortSelection: boolean;
   semanticZoom: boolean;
+  farZoomThreshold: number;
+  nearZoomThreshold: number;
 }
 
 export interface AppearanceConfig {

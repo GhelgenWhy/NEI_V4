@@ -165,6 +165,29 @@
   color: var(--status-waiting);
 }
 
+.status-badge.state-in_progress {
+  border-color: var(--status-progress, var(--accent));
+  color: var(--status-progress, var(--accent));
+}
+
+.status-badge.state-completed,
+.status-badge.state-done {
+  border-color: var(--status-done, var(--status-ready));
+  color: var(--status-done, var(--status-ready));
+}
+
+.status-badge.state-on_hold,
+.status-badge.state-inactive {
+  border-color: var(--status-hold, var(--border-strong));
+  color: var(--status-hold, var(--text-muted));
+}
+
+.status-badge.state-cancelled {
+  border-color: var(--status-cancelled, var(--status-blocked));
+  color: var(--status-cancelled, var(--status-blocked));
+  text-decoration: line-through;
+}
+
 .lifecycle-actions {
   display: flex;
   flex-direction: column;

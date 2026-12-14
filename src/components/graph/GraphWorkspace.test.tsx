@@ -596,4 +596,83 @@ describe("GraphWorkspace and Live Inspector", () => {
       "Internship paperwork",
     );
   });
+
+  it("cascades board Hide to contained children and hides closed projects unless toggled", async () => {
+    const user = userEvent.setup();
+    const closedProj: tauriApi.Entity = {
+      ...sampleProject,
+      id: "proj-closed",
+      title: "Finished Milestone",
+      status: "completed",
+    };
+    const closedChildTask: tauriApi.Entity = {
+      ...sampleTask,
+      id: "task-closed",
+      title: "Old Done Step",
+      status: "done",
+    };
+
+    mocked.graphQuery.mockResolvedValue({
+      nodes: [
+        { entity: sampleProject, open_task_count: 1, availability: null },
+        {
+          entity: sampleTask,
+          open_task_count: 0,
+          availability: { state: "ready", reasons: [], waiting_overdue: false },
+        },
+        { entity: closedProj, open_task_count: 0, availability: null },
+        {
+          entity: closedChildTask,
+          open_task_count: 0,
+          availability: { state: "done", reasons: [], waiting_overdue: false },
+        },
+      ],
+      edges: [
+        {
+          id: "rel-1",
+          source_id: "proj-1",
+          target_id: "task-1",
+          type: "contains",
+          properties_json: {},
+          created_at: "2026-12-12T00:02:00Z",
+        },
+        {
+          id: "rel-2",
+          source_id: "proj-closed",
+          target_id: "task-closed",
+          type: "contains",
+          properties_json: {},
+          created_at: "2026-12-12T00:02:00Z",
+        },
+      ],
+      truncated: false,
+    });
+
+    render(<App />);
+
+    // Active parent + child visible; closed project + its child hidden by default
+    expect(await screen.findByTestId("graph-node-proj-1")).toBeInTheDocument();
+    expect(await screen.findByTestId("graph-node-task-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-node-proj-closed")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("graph-node-task-closed")).not.toBeInTheDocument();
+
+    // Hide parent proj-1 -> child task-1 must cascade hide automatically
+    fireEvent.click(screen.getByTestId("graph-node-proj-1"));
+    await user.click(await screen.findByRole("button", { name: "Hide" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("graph-node-proj-1")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("graph-node-task-1")).not.toBeInTheDocument();
+    });
+
+    // Toggle "Show closed / completed" -> closed project and its child appear
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const filterBar = screen.getByLabelText("Graph filters");
+    const closedCheckbox = Array.from(filterBar.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.trim() === "Show closed / completed")
+      ?.querySelector("input") as HTMLInputElement;
+    await user.click(closedCheckbox);
+
+    expect(await screen.findByTestId("graph-node-proj-closed")).toBeInTheDocument();
+    expect(await screen.findByTestId("graph-node-task-closed")).toBeInTheDocument();
+  });
 });

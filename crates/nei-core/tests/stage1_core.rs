@@ -840,3 +840,130 @@ fn workspace_delete_ui_settings_revision_and_undo_redo_latest_work() {
     let nothing_redo = history::redo_latest(&vault, &actor).unwrap_err();
     assert_eq!(nothing_redo.code(), ErrorCode::NotFound);
 }
+
+#[test]
+fn cascade_parent_lifecycle_and_closed_project_hides_tasks() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+    let now = Utc::now();
+
+    let proj1 = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Project,
+            title: "Parent Project 1".to_string(),
+            description: None,
+            status: Some("active".to_string()),
+            priority: Some(1),
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap();
+    let proj2 = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Project,
+            title: "Parent Project 2".to_string(),
+            description: None,
+            status: Some("active".to_string()),
+            priority: Some(2),
+            properties_json: None,
+            task_details: None,
+            markdown: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let t_excl = create_task(&vault, "Exclusive Child Task", Some("todo"), Some(1));
+    let t_shared = create_task(&vault, "Shared Child Task", Some("todo"), Some(2));
+
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: proj1.entity.id.clone(),
+            target_id: t_excl.clone(),
+            rel_type: RelationType::Contains,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: proj1.entity.id.clone(),
+            target_id: t_shared.clone(),
+            rel_type: RelationType::Contains,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+    relation::create_relation(
+        &vault,
+        CreateRelationInput {
+            source_id: proj2.entity.id.clone(),
+            target_id: t_shared.clone(),
+            rel_type: RelationType::Contains,
+            properties_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+
+    // 1. Deactivating proj1 cascades to t_excl, leaves t_shared active
+    let deact = entity::deactivate_entity(&vault, &proj1.entity.id, proj1.entity.revision, &actor).unwrap();
+    assert!(entity::is_entity_deactivated(&entity::get_entity(&vault, &t_excl).unwrap().entity));
+    assert!(!entity::is_entity_deactivated(&entity::get_entity(&vault, &t_shared).unwrap().entity));
+
+    let act = entity::activate_entity(&vault, &proj1.entity.id, deact.entity.revision, &actor).unwrap();
+    assert!(!entity::is_entity_deactivated(&entity::get_entity(&vault, &t_excl).unwrap().entity));
+
+    // 2. Completed parent project hides exclusive child tasks from active Today/Tasks summary
+    let completed = entity::update_entity(
+        &vault,
+        &proj1.entity.id,
+        UpdateEntityInput {
+            status: Some("completed".to_string()),
+            ..Default::default()
+        },
+        act.entity.revision,
+        &actor,
+    )
+    .unwrap();
+    let summary_closed = today::get_today_summary(&vault, now, None).unwrap();
+    assert!(summary_closed.ready_tasks.iter().all(|t| t.entity.id != t_excl));
+    assert!(summary_closed.ready_tasks.iter().any(|t| t.entity.id == t_shared));
+
+    let reopened = entity::update_entity(
+        &vault,
+        &proj1.entity.id,
+        UpdateEntityInput {
+            status: Some("active".to_string()),
+            ..Default::default()
+        },
+        completed.entity.revision,
+        &actor,
+    )
+    .unwrap();
+    let summary_open = today::get_today_summary(&vault, now, None).unwrap();
+    assert!(summary_open.ready_tasks.iter().any(|t| t.entity.id == t_excl));
+
+    // 3. Trashing / Restoring proj1 cascades to exclusive child only
+    let trashed = entity::trash_entity(&vault, &proj1.entity.id, reopened.entity.revision, &actor).unwrap();
+    assert!(entity::is_entity_trashed(&entity::get_entity(&vault, &t_excl).unwrap().entity));
+    assert!(!entity::is_entity_trashed(&entity::get_entity(&vault, &t_shared).unwrap().entity));
+
+    let restored = entity::restore_entity(&vault, &proj1.entity.id, trashed.entity.revision, &actor).unwrap();
+    assert!(!entity::is_entity_trashed(&entity::get_entity(&vault, &t_excl).unwrap().entity));
+
+    // 4. Permanent delete cascades to exclusive child and protects shared child
+    entity::delete_entity_permanently(&vault, &proj1.entity.id, restored.entity.revision, &actor).unwrap();
+    assert_eq!(entity::get_entity(&vault, &t_excl).unwrap_err().code(), ErrorCode::NotFound);
+    assert!(entity::get_entity(&vault, &t_shared).is_ok());
+}

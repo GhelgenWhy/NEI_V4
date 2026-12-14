@@ -5,6 +5,7 @@ import {
   entityCreate,
   entityDeactivate,
   entityTrash,
+  entityUpdate,
   formatApiError,
   isEntityDeactivated,
   projectsOverview,
@@ -201,7 +202,9 @@ export function ProjectsView() {
                   </button>
                   <div className="entity-meta-row">
                     <EntityTypeBadge type={project.type} compact />
-                    <span className="status-badge">
+                    <span
+                      className={`status-badge state-${deact ? "inactive" : project.status}`}
+                    >
                       {deact ? "inactive" : project.status}
                     </span>
                     <span className="workspace-meta">
@@ -253,6 +256,44 @@ export function ProjectsView() {
                   >
                     Focus Graph
                   </button>
+                  {project.status !== "completed" && (
+                    <button
+                      type="button"
+                      className="graph-btn graph-btn-accent"
+                      title="Mark project completed and log milestone event"
+                      onClick={async () => {
+                        try {
+                          await entityUpdate(
+                            project.id,
+                            { status: "completed" },
+                            project.revision,
+                          );
+                          const todayStr = new Date().toISOString().slice(0, 10);
+                          const ev = await entityCreate({
+                            type: "event",
+                            title: `Closed project: ${project.title}`,
+                            status: "completed",
+                            description: `Project completed on ${todayStr}`,
+                            properties_json: {
+                              event_kind: "project_closed",
+                              project_id: project.id,
+                              closed_date: todayStr,
+                            },
+                          });
+                          await relationCreate({
+                            source_id: project.id,
+                            target_id: ev.id,
+                            type: "recorded_in",
+                          });
+                          bumpDataVersion();
+                        } catch (err) {
+                          setErrorMsg(formatApiError(err));
+                        }
+                      }}
+                    >
+                      Close
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="graph-btn"

@@ -15,6 +15,7 @@ vi.mock("../../api/tauri", async () => {
     projectsOverview: vi.fn(),
     entityList: vi.fn(),
     entityCreate: vi.fn(),
+    entityUpdate: vi.fn(),
     entityArchive: vi.fn(),
     entityUnarchive: vi.fn(),
     entityDeactivate: vi.fn(),
@@ -228,6 +229,15 @@ describe("Stage 3 Execution Views", () => {
       updated_at: "2026-12-12T02:00:00Z",
       archived_at: null,
       revision: 3,
+      task_details: null,
+    });
+    mocked.entityUpdate.mockResolvedValue({
+      ...readyTask.entity,
+      id: "proj-1",
+      type: "project",
+      title: "Internship paperwork",
+      status: "completed",
+      revision: 2,
       task_details: null,
     });
     mocked.entityArchive.mockResolvedValue({
@@ -455,5 +465,43 @@ describe("Stage 3 Execution Views", () => {
     await user.click(screen.getByRole("button", { name: /Tasks/i }));
     const waitingTabAfter = await screen.findByRole("tab", { name: /Waiting \(/i });
     expect(waitingTabAfter).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("closes active project and records a Closed project milestone event", async () => {
+    const user = userEvent.setup();
+    mocked.entityCreate.mockResolvedValue({
+      id: "ev-close-1",
+      type: "event",
+      title: "Closed project: Internship paperwork",
+      description: "Project completed",
+      status: "completed",
+      priority: null,
+      properties_json: { event_kind: "project_closed" },
+      created_at: "2026-12-14T00:00:00Z",
+      updated_at: "2026-12-14T00:00:00Z",
+      archived_at: null,
+      revision: 1,
+      task_details: null,
+    });
+
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: /Projects/i }));
+    await user.click(await screen.findByRole("button", { name: "Close" }));
+
+    await waitFor(() => {
+      expect(mocked.entityUpdate).toHaveBeenCalledWith("proj-1", { status: "completed" }, 1);
+      expect(mocked.entityCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "event",
+          title: "Closed project: Internship paperwork",
+          status: "completed",
+        }),
+      );
+      expect(mocked.relationCreate).toHaveBeenCalledWith({
+        source_id: "proj-1",
+        target_id: "ev-close-1",
+        type: "recorded_in",
+      });
+    });
   });
 });

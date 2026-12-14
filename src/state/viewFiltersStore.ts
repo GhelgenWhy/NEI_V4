@@ -21,6 +21,7 @@ export interface GraphWorkspaceFilters {
   relationTypes: RelationType[];
   includeArchived: boolean;
   showDeactivated: boolean;
+  showClosed: boolean;
   focusDepth: number;
 }
 
@@ -86,6 +87,7 @@ export const DEFAULT_GRAPH_FILTERS: GraphWorkspaceFilters = {
   relationTypes: [...ALL_RELATION_TYPES],
   includeArchived: false,
   showDeactivated: false,
+  showClosed: false,
   focusDepth: 2,
 };
 
@@ -96,6 +98,7 @@ export function getDefaultGraphFiltersForMode(mode?: string | null): GraphWorksp
     relationTypes: [...ALL_RELATION_TYPES],
     includeArchived: false,
     showDeactivated: false,
+    showClosed: false,
     focusDepth: 2,
   };
 }
@@ -170,6 +173,7 @@ export function normalizeGraphWorkspaceFilters(raw: unknown): GraphWorkspaceFilt
     relationTypes,
     includeArchived: typeof rec.includeArchived === "boolean" ? rec.includeArchived : false,
     showDeactivated: typeof rec.showDeactivated === "boolean" ? rec.showDeactivated : false,
+    showClosed: typeof rec.showClosed === "boolean" ? rec.showClosed : false,
     focusDepth,
   };
 }
@@ -196,6 +200,9 @@ export function parseWorkspaceQueryFilters(
   if (typeof rec.show_deactivated === "boolean") {
     patch.showDeactivated = rec.show_deactivated;
   }
+  if (typeof rec.show_closed === "boolean") {
+    patch.showClosed = rec.show_closed;
+  }
   if (typeof rec.focus_depth === "number") {
     const d = Math.round(rec.focus_depth);
     if (d >= 1 && d <= 5) {
@@ -212,6 +219,7 @@ export function graphWorkspaceFiltersEqual(
   if (
     a.includeArchived !== b.includeArchived ||
     a.showDeactivated !== b.showDeactivated ||
+    a.showClosed !== b.showClosed ||
     a.focusDepth !== b.focusDepth ||
     a.entityTypes.length !== b.entityTypes.length ||
     a.relationTypes.length !== b.relationTypes.length
