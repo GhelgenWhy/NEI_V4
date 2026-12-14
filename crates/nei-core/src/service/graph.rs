@@ -1,7 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{params_from_iter, Connection, OptionalExtension};
+use serde_json::Value;
 
 use crate::db::Vault;
 use crate::error::DomainResult;
@@ -132,10 +133,24 @@ pub fn query_graph(
             None
         };
 
+        let is_quick_note = ent.entity_type == EntityType::Note
+            || ent.properties_json.get("quick_note") == Some(&Value::Bool(true));
+        let document_markdown = if is_quick_note {
+            conn.query_row(
+                "SELECT markdown FROM documents WHERE entity_id = ?1",
+                [&ent.id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        } else {
+            None
+        };
+
         nodes.push(GraphNode {
             entity: ent,
             open_task_count,
             availability,
+            document_markdown,
         });
     }
 

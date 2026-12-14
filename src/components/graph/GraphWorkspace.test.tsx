@@ -12,13 +12,17 @@ vi.mock("../../api/tauri", async () => {
   return {
     ...actual,
     getVaultStatus: vi.fn(),
+    documentGet: vi.fn(),
+    documentSave: vi.fn(),
     workspaceList: vi.fn(),
     workspaceGet: vi.fn(),
-    workspaceSavePositions: vi.fn(),
     workspaceUpdate: vi.fn(),
+    workspaceDelete: vi.fn(),
+    workspaceSavePositions: vi.fn(),
     graphQuery: vi.fn(),
     entityGet: vi.fn(),
     entityList: vi.fn(),
+    entityCreate: vi.fn(),
     entityUpdate: vi.fn(),
     entityArchive: vi.fn(),
     entityDeactivate: vi.fn(),
@@ -26,8 +30,11 @@ vi.mock("../../api/tauri", async () => {
     entityTrash: vi.fn(),
     entityRestore: vi.fn(),
     entityDeletePermanently: vi.fn(),
+    relationCreate: vi.fn(),
     relationList: vi.fn(),
     historyList: vi.fn(),
+    historyUndo: vi.fn(),
+    historyRedo: vi.fn(),
     projectNextAction: vi.fn(),
     demoSeed: vi.fn(),
   };
@@ -163,6 +170,39 @@ describe("GraphWorkspace and Live Inspector", () => {
         },
       ],
       truncated: false,
+    });
+    mocked.documentGet.mockResolvedValue({
+      entity_id: "proj-1",
+      markdown: "Initial doc content",
+      revision: 1,
+    });
+    mocked.documentSave.mockResolvedValue({
+      entity_id: "proj-1",
+      markdown: "Updated doc content",
+      revision: 2,
+    });
+    mocked.workspaceDelete.mockResolvedValue(undefined);
+    mocked.relationCreate.mockResolvedValue({
+      id: "rel-new",
+      source_id: "proj-1",
+      target_id: "qn-1",
+      type: "contains",
+      properties_json: {},
+      created_at: "2026-12-14T00:00:00Z",
+    });
+    mocked.entityCreate.mockResolvedValue({
+      id: "qn-1",
+      type: "note",
+      title: "Quick Note",
+      description: "",
+      status: "active",
+      priority: null,
+      properties_json: { quick_note: true },
+      created_at: "2026-12-14T00:00:00Z",
+      updated_at: "2026-12-14T00:00:00Z",
+      archived_at: null,
+      revision: 1,
+      task_details: null,
     });
     mocked.entityGet.mockResolvedValue({
       ...sampleProject,
@@ -440,5 +480,120 @@ describe("GraphWorkspace and Live Inspector", () => {
     expect(taskAfter.checked).toBe(true);
     expect(deactivatedAfter.checked).toBe(true);
     expect(containsAfter.checked).toBe(false);
+  });
+
+  it("supports custom board entity filters & deletion, Quick Note sticky cards, Focus breadcrumbs, and Inspector auto-save on blur", async () => {
+    const user = userEvent.setup();
+    const manualBoard: tauriApi.Workspace = {
+      id: "ws-manual",
+      name: "Custom Manual",
+      mode: "manual",
+      root_entity_id: null,
+      query_json: {},
+      viewport_json: { x: 0, y: 0, zoom: 1 },
+    };
+    const quickNoteNode: tauriApi.GraphNodeDto = {
+      entity: {
+        id: "qn-1",
+        type: "note",
+        title: "Quick Note",
+        description: "",
+        status: "active",
+        priority: null,
+        properties_json: { quick_note: true },
+        created_at: "2026-12-14T00:00:00Z",
+        updated_at: "2026-12-14T00:00:00Z",
+        archived_at: null,
+        revision: 1,
+      },
+      open_task_count: 0,
+      availability: null,
+      document_markdown: "Sticky text",
+    };
+    mocked.workspaceList.mockResolvedValue([
+      {
+        id: "default-global",
+        name: "Global Graph",
+        mode: "global",
+        root_entity_id: null,
+        query_json: {},
+        viewport_json: { x: 0, y: 0, zoom: 1 },
+      },
+      manualBoard,
+    ]);
+    mocked.workspaceGet.mockImplementation(async (id) => ({
+      workspace:
+        id === "ws-manual"
+          ? manualBoard
+          : {
+              id: "default-global",
+              name: "Global Graph",
+              mode: "global",
+              root_entity_id: null,
+              query_json: {},
+              viewport_json: { x: 0, y: 0, zoom: 1 },
+            },
+      positions: [
+        {
+          workspace_id: id,
+          entity_id: "proj-1",
+          x: 120,
+          y: 140,
+          width: null,
+          height: null,
+          pinned: true,
+        },
+        {
+          workspace_id: id,
+          entity_id: "qn-1",
+          x: 420,
+          y: 140,
+          width: null,
+          height: null,
+          pinned: false,
+        },
+      ],
+    }));
+    mocked.graphQuery.mockResolvedValue({
+      nodes: [
+        { entity: sampleProject, open_task_count: 1, availability: null },
+        quickNoteNode,
+      ],
+      edges: [],
+      truncated: false,
+    });
+
+    render(<App />);
+
+    // Quick Note renders as inline editable sticky card
+    const quickNoteInput = await screen.findByLabelText("Quick note text");
+    expect(quickNoteInput).toHaveValue("Sticky text");
+
+    // Inspector auto-saves content on blur without pressing Save Changes
+    fireEvent.click(await screen.findByTestId("graph-node-proj-1"));
+    const contentArea = await screen.findByLabelText("Content (Markdown)");
+    await user.clear(contentArea);
+    await user.type(contentArea, "Updated doc content");
+    fireEvent.blur(contentArea);
+    await waitFor(() => {
+      expect(mocked.documentSave).toHaveBeenCalledWith("proj-1", "Updated doc content", 1);
+    });
+
+    // Switch to manual board -> Entity types filter is available & Delete Board works with confirmation
+    await user.selectOptions(screen.getByLabelText("Select graph board"), "ws-manual");
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    expect(screen.getByText("Entity types:")).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: "Delete Board" }));
+    await user.click(screen.getByRole("button", { name: "Confirm Delete" }));
+    await waitFor(() => {
+      expect(mocked.workspaceDelete).toHaveBeenCalledWith("ws-manual");
+    });
+
+    // Focus graph shows clickable breadcrumb trail
+    fireEvent.doubleClick(await screen.findByTestId("graph-node-proj-1"));
+    expect(await screen.findByRole("navigation", { name: "Focus navigation path" })).toHaveTextContent(
+      "Internship paperwork",
+    );
   });
 });

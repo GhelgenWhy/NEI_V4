@@ -476,6 +476,8 @@ pub struct GraphNode {
     pub entity: Entity,
     pub open_task_count: usize,
     pub availability: Option<TaskAvailability>,
+    #[serde(default)]
+    pub document_markdown: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

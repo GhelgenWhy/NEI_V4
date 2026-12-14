@@ -1,9 +1,10 @@
 use chrono::{Duration, Utc};
-use nei_core::service::{backup, entity, relation, task_engine, today};
+use nei_core::service::{backup, document, entity, graph, history, relation, settings, task_engine, today, workspace};
 use nei_core::{
-    Actor, CreateEntityInput, CreateRelationInput, EntityFilter, EntityType, ErrorCode,
-    RelationType, SearchInput, TaskAvailabilityState, TaskDetailsInput, TaskStatus,
-    UpdateEntityInput, UpdateWorkspaceInput, Vault,
+    Actor, CanvasPositionInput, CreateEntityInput, CreateRelationInput, CreateWorkspaceInput,
+    EntityFilter, EntityType, ErrorCode, GraphQueryInput, RelationType, SearchInput,
+    TaskAvailabilityState, TaskDetailsInput, TaskStatus, UpdateEntityInput, UpdateWorkspaceInput,
+    Vault,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -697,4 +698,145 @@ fn lifecycle_deactivate_trash_delete_and_viewport_revision_work() {
     )
     .unwrap();
     assert_eq!(hits.total, 0);
+}
+
+#[test]
+fn workspace_delete_ui_settings_revision_and_undo_redo_latest_work() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+
+    // 1. UI settings must not bump db_revision
+    workspace::ensure_default_workspace(&vault).unwrap();
+    let rev_before = vault.db_revision().unwrap();
+    settings::set_setting(
+        &vault,
+        "view_filters",
+        json!({ "todayFilter": "waiting" }),
+        &actor,
+    )
+    .unwrap();
+    settings::set_setting(&vault, "appearance_config", json!({ "preset": "midnight" }), &actor)
+        .unwrap();
+    assert_eq!(vault.db_revision().unwrap(), rev_before);
+
+    // 2. delete_workspace blocks default-global and deletes custom boards
+    let del_global_err = workspace::delete_workspace(&vault, "default-global", &actor).unwrap_err();
+    assert_eq!(del_global_err.code(), ErrorCode::Validation);
+
+    let custom_ws = workspace::create_workspace(
+        &vault,
+        CreateWorkspaceInput {
+            name: "Scratch Board".to_string(),
+            mode: "manual".to_string(),
+            root_entity_id: None,
+            query_json: None,
+            viewport_json: None,
+        },
+        &actor,
+    )
+    .unwrap();
+    workspace::delete_workspace(&vault, &custom_ws.id, &actor).unwrap();
+    let remaining_ws = workspace::list_workspaces(&vault).unwrap();
+    assert!(!remaining_ws.iter().any(|w| w.id == custom_ws.id));
+
+    // 3. Quick note returns document_markdown in GraphQueryResult + global Undo/Redo stack
+    let note = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Note,
+            title: "Quick Card".to_string(),
+            description: Some("Short desc".to_string()),
+            status: Some("active".to_string()),
+            priority: None,
+            properties_json: Some(json!({ "quick_note": true })),
+            task_details: None,
+            markdown: Some("Card body v1".to_string()),
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let graph_res = graph::query_graph(
+        &vault,
+        GraphQueryInput {
+            entity_types: Some(vec![EntityType::Note]),
+            ..Default::default()
+        },
+        Utc::now(),
+    )
+    .unwrap();
+    assert_eq!(graph_res.nodes.len(), 1);
+    assert_eq!(graph_res.nodes[0].document_markdown.as_deref(), Some("Card body v1"));
+
+    // Save position -> save doc -> update entity -> deactivate
+    workspace::save_canvas_positions(
+        &vault,
+        "default-global",
+        vec![CanvasPositionInput {
+            entity_id: note.entity.id.clone(),
+            x: 240.0,
+            y: 160.0,
+            width: None,
+            height: None,
+            pinned: false,
+        }],
+        &actor,
+    )
+    .unwrap();
+    let saved_doc = document::save_document(&vault, &note.entity.id, "Card body v2".to_string(), 1, &actor).unwrap();
+    assert_eq!(saved_doc.markdown, "Card body v2");
+    let updated = entity::update_entity(
+        &vault,
+        &note.entity.id,
+        UpdateEntityInput {
+            title: Some("Quick Card Renamed".to_string()),
+            ..Default::default()
+        },
+        note.entity.revision,
+        &actor,
+    )
+    .unwrap();
+    let deact = entity::deactivate_entity(&vault, &note.entity.id, updated.entity.revision, &actor).unwrap();
+    assert!(entity::is_entity_deactivated(&deact.entity));
+
+    // Undo sequence: deactivate -> rename -> document save -> canvas position -> entity.create
+    history::undo_latest(&vault, &actor).unwrap();
+    let after_u1 = entity::get_entity(&vault, &note.entity.id).unwrap();
+    assert!(!entity::is_entity_deactivated(&after_u1.entity));
+
+    history::undo_latest(&vault, &actor).unwrap();
+    let after_u2 = entity::get_entity(&vault, &note.entity.id).unwrap();
+    assert_eq!(after_u2.entity.title, "Quick Card");
+
+    history::undo_latest(&vault, &actor).unwrap();
+    let doc_u3 = document::get_document(&vault, &note.entity.id).unwrap();
+    assert_eq!(doc_u3.markdown, "Card body v1");
+
+    history::undo_latest(&vault, &actor).unwrap();
+    let ws_after_u4 = workspace::get_workspace(&vault, "default-global").unwrap();
+    assert!(ws_after_u4.positions.is_empty());
+
+    history::undo_latest(&vault, &actor).unwrap();
+    assert_eq!(
+        entity::get_entity(&vault, &note.entity.id).unwrap_err().code(),
+        ErrorCode::NotFound
+    );
+
+    // Redo sequence back up to deactivated state!
+    history::redo_latest(&vault, &actor).unwrap();
+    assert_eq!(entity::get_entity(&vault, &note.entity.id).unwrap().entity.title, "Quick Card");
+    history::redo_latest(&vault, &actor).unwrap();
+    assert_eq!(workspace::get_workspace(&vault, "default-global").unwrap().positions.len(), 1);
+    history::redo_latest(&vault, &actor).unwrap();
+    assert_eq!(document::get_document(&vault, &note.entity.id).unwrap().markdown, "Card body v2");
+    history::redo_latest(&vault, &actor).unwrap();
+    let redone_rename = entity::get_entity(&vault, &note.entity.id).unwrap();
+    assert_eq!(redone_rename.entity.title, "Quick Card Renamed");
+    history::redo_latest(&vault, &actor).unwrap();
+    assert!(entity::is_entity_deactivated(&entity::get_entity(&vault, &note.entity.id).unwrap().entity));
+
+    // Nothing left to redo
+    let nothing_redo = history::redo_latest(&vault, &actor).unwrap_err();
+    assert_eq!(nothing_redo.code(), ErrorCode::NotFound);
 }

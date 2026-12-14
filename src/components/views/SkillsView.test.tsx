@@ -11,6 +11,9 @@ vi.mock("../../api/tauri", async () => {
   return {
     ...actual,
     getVaultStatus: vi.fn(),
+    documentGet: vi.fn(),
+    documentSave: vi.fn(),
+    entityUpdate: vi.fn(),
     skillsOverview: vi.fn(),
     skillUpdateAssessment: vi.fn(),
     entityList: vi.fn(),
@@ -115,7 +118,45 @@ describe("Stage 6 Skills and Personal KB Extensions", () => {
       assessed_at: "2026-12-12T01:00:00Z",
       evidence: [],
     });
-    mocked.entityList.mockResolvedValue([]);
+    mocked.documentGet.mockResolvedValue({
+      entity_id: "dec-1",
+      markdown: "Initial decision body",
+      revision: 1,
+    });
+    mocked.documentSave.mockResolvedValue({
+      entity_id: "dec-1",
+      markdown: "Updated decision body",
+      revision: 2,
+    });
+    let decState: tauriApi.Entity = {
+      id: "dec-1",
+      type: "decision",
+      title: "Use SQLite",
+      description: "Old summary",
+      status: "draft",
+      priority: null,
+      properties_json: {},
+      created_at: "2026-12-12T00:00:00Z",
+      updated_at: "2026-12-12T00:00:00Z",
+      archived_at: null,
+      revision: 1,
+    };
+    mocked.entityUpdate.mockImplementation(async (_id, patch) => {
+      decState = {
+        ...decState,
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        revision: decState.revision + 1,
+      };
+      return { ...decState, task_details: null };
+    });
+    mocked.entityList.mockImplementation(async (filter) => {
+      if (filter?.types?.includes("decision")) {
+        return [decState];
+      }
+      return [];
+    });
     mocked.habitListOccurrences.mockResolvedValue([]);
     mocked.metricListValues.mockResolvedValue([]);
     mocked.reviewsDue.mockResolvedValue([]);
@@ -133,6 +174,40 @@ describe("Stage 6 Skills and Personal KB Extensions", () => {
 
     await waitFor(() => {
       expect(mocked.skillUpdateAssessment).toHaveBeenCalledWith("sk-1", "applied", 1);
+    });
+  });
+
+  it("allows inline editing of decisions (title, status, description, content) in Decisions & Constraints tab", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("tab", { name: /Decisions & Constraints/i }));
+    expect(await screen.findByText("Use SQLite")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const titleInput = await screen.findByLabelText("Edit title");
+    const descInput = screen.getByLabelText("Edit description");
+    const contentInput = screen.getByLabelText("Edit content");
+
+    await user.clear(titleInput);
+    await user.type(titleInput, "Use SQLite WAL");
+    await user.clear(descInput);
+    await user.type(descInput, "Chosen for local-first concurrency");
+    await user.clear(contentInput);
+    await user.type(contentInput, "Updated decision body");
+    await user.selectOptions(screen.getByLabelText("Edit status"), "resolved");
+
+    await waitFor(() => {
+      expect(mocked.entityUpdate).toHaveBeenLastCalledWith(
+        "dec-1",
+        expect.objectContaining({
+          title: "Use SQLite WAL",
+          status: "resolved",
+          description: "Chosen for local-first concurrency",
+        }),
+        expect.any(Number),
+      );
+      expect(mocked.documentSave).toHaveBeenCalledWith("dec-1", "Updated decision body", 1);
     });
   });
 });

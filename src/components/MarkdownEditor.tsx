@@ -16,6 +16,7 @@ interface MarkdownEditorProps {
   mode: "edit" | "split" | "preview";
   onWikilinkClick?: (targetTitle: string) => void;
   onSaveShortcut?: () => void;
+  onBlur?: () => void;
   editorActionRef?: MutableRefObject<MarkdownEditorHandle | null>;
 }
 
@@ -51,14 +52,19 @@ export function MarkdownEditor({
   mode,
   onWikilinkClick,
   onSaveShortcut,
+  onBlur,
   editorActionRef,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onSaveRef = useRef(onSaveShortcut);
   onSaveRef.current = onSaveShortcut;
+  const onBlurRef = useRef(onBlur);
+  onBlurRef.current = onBlur;
 
   useEffect(() => {
     if (editorActionRef) {
@@ -66,7 +72,8 @@ export function MarkdownEditor({
         insertSyntax: (prefix: string, suffix = "", placeholder = "") => {
           const view = viewRef.current;
           if (!view) {
-            onChangeRef.current(`${value}${value.endsWith("\n") || !value ? "" : "\n"}${prefix}${placeholder}${suffix}`);
+            const cur = valueRef.current;
+            onChangeRef.current(`${cur}${cur.endsWith("\n") || !cur ? "" : "\n"}${prefix}${placeholder}${suffix}`);
             return;
           }
           const sel = view.state.selection.main;
@@ -88,7 +95,7 @@ export function MarkdownEditor({
         editorActionRef.current = null;
       }
     };
-  }, [editorActionRef, value]);
+  }, [editorActionRef]);
 
   useEffect(() => {
     if (mode === "preview" || !hostRef.current) {
@@ -112,6 +119,11 @@ export function MarkdownEditor({
         ]),
         markdown(),
         EditorView.lineWrapping,
+        EditorView.domEventHandlers({
+          blur: () => {
+            onBlurRef.current?.();
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString());
@@ -165,6 +177,7 @@ export function MarkdownEditor({
           ref={hostRef}
           className="md-codemirror-host"
           aria-label="Markdown editor"
+          onClick={() => viewRef.current?.focus()}
         />
       )}
       {mode !== "edit" && (

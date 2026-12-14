@@ -26,6 +26,8 @@ export function QuickCaptureModal() {
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [content, setContent] = useState("");
   const [entityType, setEntityType] = useState<EntityType>("task");
   const [status, setStatus] = useState("inbox");
   const [dueDate, setDueDate] = useState("");
@@ -39,6 +41,8 @@ export function QuickCaptureModal() {
   useEffect(() => {
     if (!open) return;
     setTitle("");
+    setDescription("");
+    setContent("");
     setDueDate("");
     setErrorMsg(null);
     inputRef.current?.focus();
@@ -66,6 +70,8 @@ export function QuickCaptureModal() {
       const created = await entityCreate({
         type: entityType,
         title: trimmed,
+        description: description.trim() || undefined,
+        markdown: content.trim() ? content : undefined,
         status,
         task_details:
           entityType === "task" && dueDate.trim()
@@ -198,6 +204,29 @@ export function QuickCaptureModal() {
               />
             </>
           )}
+
+          <label className="field-label" htmlFor="qc-desc">
+            Description (optional)
+          </label>
+          <input
+            id="qc-desc"
+            className="text-input"
+            placeholder="Short summary..."
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+
+          <label className="field-label" htmlFor="qc-content">
+            Content (optional, Markdown)
+          </label>
+          <textarea
+            id="qc-content"
+            className="inspector-textarea"
+            style={{ minHeight: 72 }}
+            placeholder="Full text, notes, context..."
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+          />
 
           {errorMsg && (
             <p className="error-text" role="alert">

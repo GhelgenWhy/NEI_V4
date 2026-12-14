@@ -4,10 +4,13 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Redo2,
   Search,
   Sun,
   Moon,
+  Undo2,
 } from "lucide-react";
+import { formatApiError, historyRedoLatest, historyUndoLatest } from "../api/tauri";
 import { NAV_ITEMS, useUiStore } from "../state/uiStore";
 
 export function TopBar() {
@@ -24,6 +27,28 @@ export function TopBar() {
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
   const setProposalsModalOpen = useUiStore((s) => s.setProposalsModalOpen);
   const setActiveSection = useUiStore((s) => s.setActiveSection);
+  const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
+  const setToastMessage = useUiStore((s) => s.setToastMessage);
+
+  const handleGlobalUndo = async () => {
+    try {
+      const cs = await historyUndoLatest();
+      bumpDataVersion();
+      setToastMessage(cs.summary);
+    } catch (err) {
+      setToastMessage(formatApiError(err));
+    }
+  };
+
+  const handleGlobalRedo = async () => {
+    try {
+      const cs = await historyRedoLatest();
+      bumpDataVersion();
+      setToastMessage(cs.summary);
+    } catch (err) {
+      setToastMessage(formatApiError(err));
+    }
+  };
 
   const currentNav = NAV_ITEMS.find((item) => item.id === activeSection);
   const vaultName = vaultInfo
@@ -68,6 +93,31 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
+        {vaultInfo && (
+          <>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => void handleGlobalUndo()}
+              aria-label="Undo last action"
+              title="Undo (Ctrl+Z)"
+            >
+              <Undo2 size={14} aria-hidden="true" />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => void handleGlobalRedo()}
+              aria-label="Redo last action"
+              title="Redo (Ctrl+Y)"
+            >
+              <Redo2 size={14} aria-hidden="true" />
+              <span>Redo</span>
+            </button>
+          </>
+        )}
+
         {vaultInfo && (
           <button
             type="button"

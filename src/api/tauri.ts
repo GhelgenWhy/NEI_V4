@@ -107,6 +107,7 @@ export interface GraphNodeDto {
   entity: Entity;
   open_task_count: number;
   availability: TaskAvailability | null;
+  document_markdown?: string | null;
 }
 
 export interface GraphQueryInput {
@@ -396,6 +397,7 @@ export interface CreateEntityInput {
     due_date?: string | null;
     waiting_reason?: string | null;
   };
+  markdown?: string;
 }
 
 export interface UpdateEntityInput {
@@ -409,6 +411,7 @@ export interface UpdateEntityInput {
     due_date?: string | null;
     waiting_reason?: string | null;
   };
+  markdown?: string;
 }
 
 export function isTauriRuntime(): boolean {
@@ -638,6 +641,11 @@ export async function workspaceRemovePosition(
   return invoke<void>("workspace_remove_position", { workspaceId, entityId });
 }
 
+export async function workspaceDelete(id: string): Promise<void> {
+  requireTauri();
+  return invoke<void>("workspace_delete", { id });
+}
+
 export async function demoSeed(): Promise<number> {
   requireTauri();
   return invoke<number>("demo_seed");
@@ -755,6 +763,21 @@ export async function historyList(
 export async function historyUndo(changeSetId: string): Promise<ChangeSetRecord> {
   requireTauri();
   return invoke<ChangeSetRecord>("history_undo", { changeSetId });
+}
+
+export async function historyUndoLatest(): Promise<ChangeSetRecord> {
+  requireTauri();
+  return invoke<ChangeSetRecord>("history_undo_latest");
+}
+
+export async function historyRedo(changeSetId: string): Promise<ChangeSetRecord> {
+  requireTauri();
+  return invoke<ChangeSetRecord>("history_redo", { changeSetId });
+}
+
+export async function historyRedoLatest(): Promise<ChangeSetRecord> {
+  requireTauri();
+  return invoke<ChangeSetRecord>("history_redo_latest");
 }
 
 export async function dbRevision(): Promise<number> {

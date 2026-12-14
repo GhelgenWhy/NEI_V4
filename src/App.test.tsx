@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
 import { NAV_ITEMS, useUiStore } from "./state/uiStore";
 import { useViewFiltersStore } from "./state/viewFiltersStore";
+import * as tauriApi from "./api/tauri";
 
 describe("NEI v4 Desktop Shell", () => {
   beforeEach(() => {
@@ -41,7 +42,7 @@ describe("NEI v4 Desktop Shell", () => {
       expect(screen.getByRole("button", { name: new RegExp(item.label, "i") })).toBeInTheDocument();
     }
 
-    expect(screen.getByRole("heading", { level: 1, name: "Today" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Tasks" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Projects/i }));
 
@@ -102,5 +103,47 @@ describe("NEI v4 Desktop Shell", () => {
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Open or create vault" })).not.toBeInTheDocument();
+  });
+
+  it("triggers global Undo and Redo from TopBar buttons when vault is active", async () => {
+    const undoSpy = vi.spyOn(tauriApi, "historyUndoLatest").mockResolvedValue({
+      id: "cs-u1",
+      actor_type: "user",
+      actor_id: "user",
+      source_ref: "undo:cs-1",
+      timestamp: "2026-12-14T00:00:00Z",
+      summary: "Undo: Update entity",
+      entries: [],
+    });
+    const redoSpy = vi.spyOn(tauriApi, "historyRedoLatest").mockResolvedValue({
+      id: "cs-r1",
+      actor_type: "user",
+      actor_id: "user",
+      source_ref: "redo:cs-u1",
+      timestamp: "2026-12-14T00:00:01Z",
+      summary: "Redo: Update entity",
+      entries: [],
+    });
+
+    useUiStore.setState({
+      vaultInfo: {
+        path: "D:\\TestVault",
+        db_path: "D:\\TestVault\\nei.db",
+        schema_version: 2,
+        db_revision: 1,
+      },
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "Undo last action" }));
+    await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole("button", { name: "Redo last action" }));
+    await waitFor(() => expect(redoSpy).toHaveBeenCalledTimes(1));
+
+    undoSpy.mockRestore();
+    redoSpy.mockRestore();
   });
 });

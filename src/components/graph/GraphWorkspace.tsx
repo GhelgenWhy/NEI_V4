@@ -16,13 +16,17 @@ import {
 } from "@xyflow/react";
 import {
   demoSeed,
+  documentGet,
+  documentSave,
   entityCreate,
   entityList,
+  entityUpdate,
   formatApiError,
   graphQuery,
   isEntityDeactivated,
   relationCreate,
   workspaceCreate,
+  workspaceDelete,
   workspaceGet,
   workspaceList,
   workspaceRemovePosition,
@@ -39,6 +43,7 @@ import { useAppearanceStore } from "../../state/appearanceStore";
 import { useUiStore } from "../../state/uiStore";
 import {
   DEFAULT_GRAPH_FILTERS,
+  getDefaultGraphFiltersForMode,
   graphWorkspaceFiltersEqual,
   parseWorkspaceQueryFilters,
   useViewFiltersStore,
@@ -222,6 +227,8 @@ function GraphCanvasInner() {
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
   const popGraphNav = useUiStore((s) => s.popGraphNav);
+  const jumpToGraphNavIndex = useUiStore((s) => s.jumpToGraphNavIndex);
+  const exitFocusGraph = useUiStore((s) => s.exitFocusGraph);
   const clearPendingRestoreViewport = useUiStore((s) => s.clearPendingRestoreViewport);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
@@ -252,11 +259,15 @@ function GraphCanvasInner() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [layoutUndoStack, setLayoutUndoStack] = useState<PositionedPoint[][]>([]);
+  const [layoutRedoStack, setLayoutRedoStack] = useState<PositionedPoint[][]>([]);
+  const [confirmDeleteBoard, setConfirmDeleteBoard] = useState(false);
 
   // Modals inside GraphWorkspace
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [newEntityType, setNewEntityType] = useState<EntityType>("project");
   const [newEntityTitle, setNewEntityTitle] = useState("");
+  const [newEntityDesc, setNewEntityDesc] = useState("");
+  const [newEntityMarkdown, setNewEntityMarkdown] = useState("");
   const [linkToSelected, setLinkToSelected] = useState(true);
 
   const [boardModalOpen, setBoardModalOpen] = useState(false);
@@ -300,7 +311,7 @@ function GraphCanvasInner() {
         hydratedWsIdRef.current = targetWsId;
         const stored =
           useViewFiltersStore.getState().filters.graphByWorkspace[targetWsId] ??
-          DEFAULT_GRAPH_FILTERS;
+          getDefaultGraphFiltersForMode(wsDetails.workspace.mode);
         const fromWs = parseWorkspaceQueryFilters(wsDetails.workspace.query_json);
         if (Object.keys(fromWs).length > 0) {
           const merged: GraphWorkspaceFilters = {
@@ -313,6 +324,9 @@ function GraphCanvasInner() {
           effectiveFilters = merged;
         } else {
           effectiveFilters = stored;
+          if (!useViewFiltersStore.getState().filters.graphByWorkspace[targetWsId]) {
+            useViewFiltersStore.getState().replaceGraphFilters(targetWsId, stored);
+          }
         }
       }
 
@@ -327,11 +341,7 @@ function GraphCanvasInner() {
         root_id: focusRootId ?? undefined,
         entity_ids: isManual ? wsDetails.positions.map((p) => p.entity_id) : undefined,
         depth: focusRootId ? effectiveFilters.focusDepth : undefined,
-        entity_types: focusRootId
-          ? undefined
-          : isManual
-            ? undefined
-            : effectiveFilters.entityTypes,
+        entity_types: effectiveFilters.entityTypes,
         include_archived: effectiveFilters.includeArchived,
         limit: 300,
       });
@@ -357,6 +367,7 @@ function GraphCanvasInner() {
             entity: n.entity,
             openTaskCount: n.open_task_count,
             availability: n.availability,
+            documentMarkdown: n.document_markdown ?? null,
             pinned: saved?.pinned ?? false,
           },
         };
@@ -445,6 +456,37 @@ function GraphCanvasInner() {
     const raw = activeWorkspace?.query_json?.hidden_entity_ids;
     return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
   }, [activeWorkspace]);
+
+  const handleQuickNoteSave = useCallback(
+    async (entityId: string, nextTitle: string, nextMarkdown: string) => {
+      try {
+        const target = nodes.find((n) => n.id === entityId);
+        if (!target) return;
+        const ent = target.data.entity;
+        if (nextTitle !== ent.title || (ent.properties_json?.quick_note !== true)) {
+          await entityUpdate(
+            entityId,
+            {
+              title: nextTitle,
+              properties_json: { ...(ent.properties_json ?? {}), quick_note: true },
+            },
+            ent.revision,
+          );
+        }
+        const curDocMd = target.data.documentMarkdown ?? ent.description ?? "";
+        if (nextMarkdown !== curDocMd) {
+          const docRec = await documentGet(entityId);
+          if (docRec.markdown !== nextMarkdown) {
+            await documentSave(entityId, nextMarkdown, docRec.revision);
+          }
+        }
+        bumpDataVersion();
+      } catch (err) {
+        setErrorMsg(formatApiError(err));
+      }
+    },
+    [nodes, bumpDataVersion],
+  );
 
   const {
     visibleNodes,
@@ -582,6 +624,7 @@ function GraphCanvasInner() {
           hiddenDescendantCount: hiddenCounts.get(n.id) ?? 0,
           isCollapsed: collapsedIds.has(n.id),
           onToggleCollapse: toggleGroupCollapse,
+          onQuickNoteSave: handleQuickNoteSave,
           isDimmed,
           isHighlightedNeighbor: isNeighbor,
         },
@@ -607,7 +650,7 @@ function GraphCanvasInner() {
       visibleEdges: builtEdges,
       activeCollapsedCount: collapsedPresent,
     };
-  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse, hiddenEntityIds, showDeactivated]);
+  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse, handleQuickNoteSave, hiddenEntityIds, showDeactivated]);
 
   const handleNodeDragStop: OnNodeDrag<NeiFlowNode> = useCallback(
     async (_event, node, draggedNodes) => {
@@ -712,6 +755,7 @@ function GraphCanvasInner() {
       );
       await workspaceSavePositions(activeWorkspace.id, nextPositions);
       setLayoutUndoStack((prev) => [...prev, priorSnapshot]);
+      setLayoutRedoStack([]);
       bumpDataVersion();
     } catch (err) {
       setErrorMsg(formatApiError(err));
@@ -723,10 +767,39 @@ function GraphCanvasInner() {
   const handleUndoLayout = async () => {
     if (!activeWorkspace || layoutUndoStack.length === 0) return;
     const prevSnapshot = layoutUndoStack[layoutUndoStack.length - 1];
+    const currentSnapshot: PositionedPoint[] = visibleNodes.map((n) => ({
+      entity_id: n.id,
+      x: Math.round(n.position.x),
+      y: Math.round(n.position.y),
+      pinned: positionsMap.get(n.id)?.pinned ?? false,
+    }));
     setBusy(true);
     try {
       await workspaceSavePositions(activeWorkspace.id, prevSnapshot);
       setLayoutUndoStack((s) => s.slice(0, -1));
+      setLayoutRedoStack((s) => [...s, currentSnapshot]);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRedoLayout = async () => {
+    if (!activeWorkspace || layoutRedoStack.length === 0) return;
+    const nextSnapshot = layoutRedoStack[layoutRedoStack.length - 1];
+    const currentSnapshot: PositionedPoint[] = visibleNodes.map((n) => ({
+      entity_id: n.id,
+      x: Math.round(n.position.x),
+      y: Math.round(n.position.y),
+      pinned: positionsMap.get(n.id)?.pinned ?? false,
+    }));
+    setBusy(true);
+    try {
+      await workspaceSavePositions(activeWorkspace.id, nextSnapshot);
+      setLayoutRedoStack((s) => s.slice(0, -1));
+      setLayoutUndoStack((s) => [...s, currentSnapshot]);
       bumpDataVersion();
     } catch (err) {
       setErrorMsg(formatApiError(err));
@@ -745,14 +818,29 @@ function GraphCanvasInner() {
       const created = await entityCreate({
         type: newEntityType,
         title,
+        description: newEntityDesc.trim() || undefined,
+        markdown: newEntityMarkdown.trim() ? newEntityMarkdown : undefined,
       });
 
-      if (linkToSelected && selectedEntityId) {
+      const linkParentId = selectedEntityId ?? focusRootId;
+      if (linkToSelected && linkParentId) {
         await relationCreate({
-          source_id: selectedEntityId,
+          source_id: linkParentId,
           target_id: created.id,
           type: "contains",
         });
+      }
+
+      // Ensure newly created node is immediately visible under active filters & focus depth
+      const filterPatch: Partial<GraphWorkspaceFilters> = {};
+      if (!typeFilters.includes(newEntityType)) {
+        filterPatch.entityTypes = [...typeFilters, newEntityType];
+      }
+      if (focusRootId && linkParentId && linkParentId !== focusRootId && focusDepth < 3) {
+        filterPatch.focusDepth = 3;
+      }
+      if (Object.keys(filterPatch).length > 0) {
+        updateAndPersistGraphFilters(filterPatch);
       }
 
       if (activeWorkspace) {
@@ -768,8 +856,79 @@ function GraphCanvasInner() {
       }
 
       setNewEntityTitle("");
+      setNewEntityDesc("");
+      setNewEntityMarkdown("");
       setCreateModalOpen(false);
       setSelectedEntityId(created.id);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateQuickNote = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const created = await entityCreate({
+        type: "note",
+        title: "Quick Note",
+        status: "active",
+        properties_json: { quick_note: true },
+        markdown: "",
+      });
+
+      const linkParentId = selectedEntityId ?? focusRootId;
+      if (linkParentId) {
+        await relationCreate({
+          source_id: linkParentId,
+          target_id: created.id,
+          type: "contains",
+        });
+      }
+
+      const filterPatch: Partial<GraphWorkspaceFilters> = {};
+      if (!typeFilters.includes("note")) {
+        filterPatch.entityTypes = [...typeFilters, "note"];
+      }
+      if (focusRootId && linkParentId && linkParentId !== focusRootId && focusDepth < 3) {
+        filterPatch.focusDepth = 3;
+      }
+      if (Object.keys(filterPatch).length > 0) {
+        updateAndPersistGraphFilters(filterPatch);
+      }
+
+      if (activeWorkspace) {
+        const vp = rf.getViewport();
+        await workspaceSavePositions(activeWorkspace.id, [
+          {
+            entity_id: created.id,
+            x: Math.round((-vp.x + 260) / vp.zoom),
+            y: Math.round((-vp.y + 170) / vp.zoom),
+            pinned: false,
+          },
+        ]);
+      }
+
+      setSelectedEntityId(created.id);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteCurrentBoard = async () => {
+    if (!activeWorkspace || activeWorkspace.id === "default-global") return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await workspaceDelete(activeWorkspace.id);
+      setConfirmDeleteBoard(false);
+      setActiveWorkspaceId("default-global");
       bumpDataVersion();
     } catch (err) {
       setErrorMsg(formatApiError(err));
@@ -977,7 +1136,10 @@ function GraphCanvasInner() {
             id="board-select"
             className="graph-select"
             value={activeWorkspace?.id ?? activeWorkspaceId}
-            onChange={(e) => setActiveWorkspaceId(e.target.value)}
+            onChange={(e) => {
+              setConfirmDeleteBoard(false);
+              setActiveWorkspaceId(e.target.value);
+            }}
             aria-label="Select graph board"
           >
             {workspaces.map((ws) => (
@@ -995,6 +1157,37 @@ function GraphCanvasInner() {
             + Board
           </button>
 
+          {activeWorkspace &&
+            activeWorkspace.id !== "default-global" &&
+            (confirmDeleteBoard ? (
+              <span className="graph-toolbar-group" role="group" aria-label="Confirm delete board">
+                <button
+                  type="button"
+                  className="graph-btn btn-danger-solid"
+                  onClick={() => void handleDeleteCurrentBoard()}
+                  disabled={busy}
+                >
+                  Confirm Delete
+                </button>
+                <button
+                  type="button"
+                  className="graph-btn"
+                  onClick={() => setConfirmDeleteBoard(false)}
+                >
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="graph-btn btn-danger-outline"
+                onClick={() => setConfirmDeleteBoard(true)}
+                title="Delete current board (entities stay safe in vault)"
+              >
+                Delete Board
+              </button>
+            ))}
+
           {focusRootId && (
             <>
               <button
@@ -1004,9 +1197,31 @@ function GraphCanvasInner() {
               >
                 ← Back {graphNavStack.length > 0 ? `(${graphNavStack.length})` : ""}
               </button>
-              <span className="workspace-meta">
-                Focus: <strong>{focusLabel ?? focusRootId}</strong>
-              </span>
+              <nav className="graph-focus-breadcrumbs" aria-label="Focus navigation path">
+                {graphNavStack.map((entry, idx) => (
+                  <span key={`${entry.workspaceId}-${entry.focusRootId ?? "root"}-${idx}`}>
+                    <button
+                      type="button"
+                      className="graph-breadcrumb-btn"
+                      onClick={() => jumpToGraphNavIndex(idx)}
+                    >
+                      {entry.label}
+                    </button>
+                    <span aria-hidden="true">›</span>
+                  </span>
+                ))}
+                <span className="graph-breadcrumb-current">
+                  {focusLabel ?? focusRootId}
+                </span>
+              </nav>
+              <button
+                type="button"
+                className="graph-btn"
+                onClick={exitFocusGraph}
+                title="Return to base board"
+              >
+                Exit Focus
+              </button>
               <select
                 className="graph-select"
                 value={focusDepth}
@@ -1018,6 +1233,8 @@ function GraphCanvasInner() {
                 <option value={1}>Depth 1</option>
                 <option value={2}>Depth 2</option>
                 <option value={3}>Depth 3</option>
+                <option value={4}>Depth 4</option>
+                <option value={5}>Depth 5</option>
               </select>
             </>
           )}
@@ -1030,6 +1247,16 @@ function GraphCanvasInner() {
             onClick={() => setCreateModalOpen(true)}
           >
             + Entity
+          </button>
+
+          <button
+            type="button"
+            className="graph-btn"
+            onClick={() => void handleCreateQuickNote()}
+            disabled={busy}
+            title="Create an inline Quick Note text card on the board"
+          >
+            + Quick Note
           </button>
 
           {selectedNode &&
@@ -1156,31 +1383,54 @@ function GraphCanvasInner() {
               Undo Layout
             </button>
           )}
+
+          {layoutRedoStack.length > 0 && (
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={handleRedoLayout}
+              disabled={busy}
+            >
+              Redo Layout
+            </button>
+          )}
         </div>
       </div>
 
       {filterOpen && (
         <div className="graph-filter-bar" aria-label="Graph filters">
-          {!focusRootId && !isManualBoard && (
-            <div className="graph-filter-row">
-              <span className="graph-filter-heading">Entity types:</span>
-              {ALL_ENTITY_TYPES.map((t) => (
-                <label key={t} className="graph-filter-chip">
-                  <input
-                    type="checkbox"
-                    checked={typeFilters.includes(t)}
-                    onChange={() => toggleTypeFilter(t)}
-                  />
-                  <span
-                    className="graph-filter-dot"
-                    style={{ backgroundColor: `var(--entity-${t})` }}
-                    aria-hidden="true"
-                  />
-                  <span>{t}</span>
-                </label>
-              ))}
-            </div>
-          )}
+          <div className="graph-filter-row">
+            <span className="graph-filter-heading">Entity types:</span>
+            <button
+              type="button"
+              className="graph-filter-mini-btn"
+              onClick={() => updateAndPersistGraphFilters({ entityTypes: ALL_ENTITY_TYPES })}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className="graph-filter-mini-btn"
+              onClick={() => updateAndPersistGraphFilters({ entityTypes: [] })}
+            >
+              None
+            </button>
+            {ALL_ENTITY_TYPES.map((t) => (
+              <label key={t} className="graph-filter-chip">
+                <input
+                  type="checkbox"
+                  checked={typeFilters.includes(t)}
+                  onChange={() => toggleTypeFilter(t)}
+                />
+                <span
+                  className="graph-filter-dot"
+                  style={{ backgroundColor: `var(--entity-${t})` }}
+                  aria-hidden="true"
+                />
+                <span>{t}</span>
+              </label>
+            ))}
+          </div>
 
           <div className="graph-filter-row">
             <span className="graph-filter-heading">Relations:</span>
@@ -1411,14 +1661,41 @@ function GraphCanvasInner() {
                 autoFocus
               />
 
-              {selectedEntityId && (
+              <label className="field-label" htmlFor="new-entity-desc">
+                Description (optional)
+              </label>
+              <input
+                id="new-entity-desc"
+                type="text"
+                className="text-input"
+                value={newEntityDesc}
+                onChange={(e) => setNewEntityDesc(e.target.value)}
+                placeholder="Short summary..."
+              />
+
+              <label className="field-label" htmlFor="new-entity-content">
+                Content (optional, Markdown)
+              </label>
+              <textarea
+                id="new-entity-content"
+                className="inspector-textarea"
+                style={{ minHeight: 72 }}
+                value={newEntityMarkdown}
+                onChange={(e) => setNewEntityMarkdown(e.target.value)}
+                placeholder="Full text, notes, or log details..."
+              />
+
+              {(selectedEntityId || focusRootId) && (
                 <label className="graph-filter-chip">
                   <input
                     type="checkbox"
                     checked={linkToSelected}
                     onChange={(e) => setLinkToSelected(e.target.checked)}
                   />
-                  <span>Link with 'contains' from selected node</span>
+                  <span>
+                    Link with &apos;contains&apos; from{" "}
+                    {selectedNode?.data.entity.title ?? focusLabel ?? "current focus"}
+                  </span>
                 </label>
               )}
 

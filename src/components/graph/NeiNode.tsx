@@ -1,5 +1,5 @@
-import { memo } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { memo, useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, StickyNote } from "lucide-react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { Entity, TaskAvailability } from "../../api/tauri";
 import { useAppearanceStore } from "../../state/appearanceStore";
@@ -10,6 +10,8 @@ export interface NeiNodeData extends Record<string, unknown> {
   openTaskCount: number;
   availability: TaskAvailability | null;
   pinned: boolean;
+  documentMarkdown?: string | null;
+  onQuickNoteSave?: (entityId: string, title: string, markdown: string) => void;
   childCount?: number;
   hiddenDescendantCount?: number;
   isCollapsed?: boolean;
@@ -47,6 +49,8 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
     openTaskCount,
     availability,
     pinned,
+    documentMarkdown,
+    onQuickNoteSave,
     childCount = 0,
     hiddenDescendantCount = 0,
     isCollapsed = false,
@@ -55,11 +59,84 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
     isHighlightedNeighbor = false,
   } = data;
 
+  const isQuickNote = entity.properties_json?.quick_note === true;
+  const initialNoteBody = documentMarkdown ?? entity.description ?? "";
+  const [noteTitle, setNoteTitle] = useState(entity.title);
+  const [noteBody, setNoteBody] = useState(initialNoteBody);
+
+  useEffect(() => {
+    setNoteTitle(entity.title);
+  }, [entity.id, entity.title]);
+
+  useEffect(() => {
+    setNoteBody(initialNoteBody);
+  }, [entity.id, initialNoteBody]);
+
   const badge = statusLabel(entity, availability);
   const Icon = ENTITY_TYPE_ICONS[entity.type];
   const entityColorVar = `var(--entity-${entity.type})`;
   const entityTintVar = `var(--entity-${entity.type}-tint)`;
   const hasDesc = showDescriptionAtNearZoom && entity.description.trim().length > 0;
+
+  if (isQuickNote) {
+    return (
+      <div
+        className={[
+          "nei-node",
+          "nei-quick-note",
+          `shape-${nodeShape}`,
+          selected ? "is-selected" : "",
+          isDimmed ? "is-dimmed" : "",
+          isHighlightedNeighbor ? "is-neighbor" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        data-entity-type={entity.type}
+        data-testid={`graph-node-${entity.id}`}
+        style={{
+          borderLeftColor: entityColorVar,
+          ...(selected ? { boxShadow: `0 0 0 2px ${entityColorVar}` } : {}),
+        }}
+      >
+        <Handle id="top" type="source" position={Position.Top} className="nei-handle nei-handle-top" />
+        <Handle id="right" type="source" position={Position.Right} className="nei-handle nei-handle-right" />
+        <Handle id="bottom" type="source" position={Position.Bottom} className="nei-handle nei-handle-bottom" />
+        <Handle id="left" type="source" position={Position.Left} className="nei-handle nei-handle-left" />
+
+        <div className="nei-quick-note-header">
+          <StickyNote size={12} style={{ color: entityColorVar, flexShrink: 0 }} aria-hidden="true" />
+          <input
+            type="text"
+            className="nei-quick-note-title nodrag nopan"
+            value={noteTitle}
+            aria-label="Quick note title"
+            onChange={(e) => setNoteTitle(e.target.value)}
+            onBlur={() => {
+              const trimmed = noteTitle.trim() || entity.title;
+              if (trimmed !== entity.title || noteBody !== initialNoteBody) {
+                onQuickNoteSave?.(entity.id, trimmed, noteBody);
+              }
+            }}
+          />
+          {pinned && <span className="nei-node-pill">PIN</span>}
+        </div>
+
+        <textarea
+          className="nei-quick-note-body nodrag nopan"
+          placeholder="Write a quick note..."
+          aria-label="Quick note text"
+          value={noteBody}
+          onChange={(e) => setNoteBody(e.target.value)}
+          onBlur={() => {
+            const trimmed = noteTitle.trim() || entity.title;
+            if (trimmed !== entity.title || noteBody !== initialNoteBody) {
+              onQuickNoteSave?.(entity.id, trimmed, noteBody);
+            }
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div

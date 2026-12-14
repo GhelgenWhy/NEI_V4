@@ -47,18 +47,20 @@ pub fn set_setting(
         params![key, serialized],
     )?;
 
-    record_change_set(
-        &tx,
-        actor,
-        None,
-        &format!("Updated setting '{key}'"),
-        &[ChangeEntry {
-            entity_or_relation_id: key,
-            operation: "setting.set".to_string(),
-            before_json: before,
-            after_json: Some(value_json.clone()),
-        }],
-    )?;
+    if !matches!(key.as_str(), "view_filters" | "appearance_config") {
+        record_change_set(
+            &tx,
+            actor,
+            None,
+            &format!("Updated setting '{key}'"),
+            &[ChangeEntry {
+                entity_or_relation_id: key,
+                operation: "setting.set".to_string(),
+                before_json: before,
+                after_json: Some(value_json.clone()),
+            }],
+        )?;
+    }
 
     tx.commit()?;
     Ok(value_json)

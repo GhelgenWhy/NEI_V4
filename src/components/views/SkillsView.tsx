@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  documentGet,
+  documentSave,
   entityCreate,
   entityList,
+  entityUpdate,
   formatApiError,
   habitListOccurrences,
   habitRecordOccurrence,
@@ -18,7 +21,9 @@ import {
   type SkillOverviewItem,
 } from "../../api/tauri";
 import { useUiStore } from "../../state/uiStore";
-import { useViewFiltersStore, type KbTab } from "../../state/viewFiltersStore";
+import { useViewFiltersStore } from "../../state/viewFiltersStore";
+import { EntityLifecycleActions } from "../EntityLifecycleActions";
+import { EntityTypeBadge } from "../EntityTypeBadge";
 
 const SKILL_LEVELS: SkillLevel[] = [
   "unknown",
@@ -66,6 +71,7 @@ function MetricSparkline({ values }: { values: MetricValueRecord[] }) {
 export function SkillsView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const tab = useViewFiltersStore((s) => s.filters.skillsTab);
@@ -84,6 +90,210 @@ export function SkillsView() {
   const [newKind, setNewKind] = useState<"skill" | "habit" | "metric" | "decision" | "constraint" | "person" | "resource">("skill");
   const [newUnit, setNewUnit] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Inline editor state for any entity across tabs
+  const [editingEntity, setEditingEntity] = useState<Entity | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editStatus, setEditStatus] = useState("active");
+  const [editDesc, setEditDesc] = useState("");
+  const [editContent, setEditContent] = useState("");
+  const [editSavedContent, setEditSavedContent] = useState("");
+  const [editDocRev, setEditDocRev] = useState(0);
+  const [editBusy, setEditBusy] = useState(false);
+
+  const editInFlightRef = useRef(false);
+  const pendingEditSaveRef = useRef(false);
+  const editingEntityRef = useRef<Entity | null>(null);
+  editingEntityRef.current = editingEntity;
+  const editDraftRef = useRef({
+    title: editTitle,
+    status: editStatus,
+    desc: editDesc,
+    content: editContent,
+    savedContent: editSavedContent,
+    docRev: editDocRev,
+  });
+  editDraftRef.current = {
+    title: editTitle,
+    status: editStatus,
+    desc: editDesc,
+    content: editContent,
+    savedContent: editSavedContent,
+    docRev: editDocRev,
+  };
+
+  const inspectEntity = (id: string) => {
+    setSelectedEntityId(id);
+    setRightOpen(true);
+  };
+
+  const openInlineEdit = async (ent: Entity) => {
+    if (editingEntity?.id === ent.id) {
+      setEditingEntity(null);
+      return;
+    }
+    setErrorMsg(null);
+    setEditingEntity(ent);
+    editingEntityRef.current = ent;
+    setEditTitle(ent.title);
+    setEditStatus(ent.status);
+    setEditDesc(ent.description);
+    setEditContent("");
+    setEditSavedContent("");
+    setEditDocRev(0);
+    try {
+      const doc = await documentGet(ent.id);
+      setEditContent(doc.markdown);
+      setEditSavedContent(doc.markdown);
+      setEditDocRev(doc.revision);
+    } catch {
+      // Optional document might not exist yet.
+    }
+  };
+
+  const saveInlineEdit = async (override?: Partial<{ title: string; status: string; desc: string; content: string }>) => {
+    if (override) {
+      editDraftRef.current = { ...editDraftRef.current, ...override };
+    }
+    const curEntity = editingEntityRef.current;
+    if (!curEntity) return;
+    if (editInFlightRef.current) {
+      pendingEditSaveRef.current = true;
+      return;
+    }
+
+    const d = editDraftRef.current;
+    const nextTitle = d.title.trim() || curEntity.title;
+    const entityChanged =
+      nextTitle !== curEntity.title ||
+      d.status !== curEntity.status ||
+      d.desc !== curEntity.description;
+    const docChanged = d.content !== d.savedContent;
+    if (!entityChanged && !docChanged) return;
+
+    editInFlightRef.current = true;
+    setEditBusy(true);
+    setErrorMsg(null);
+    try {
+      let latest = curEntity;
+      if (entityChanged) {
+        latest = await entityUpdate(
+          curEntity.id,
+          {
+            title: nextTitle,
+            status: d.status,
+            description: d.desc,
+          },
+          curEntity.revision,
+        );
+        editingEntityRef.current = latest;
+        setEditingEntity(latest);
+      }
+      if (docChanged) {
+        const saved = await documentSave(curEntity.id, d.content, d.docRev);
+        setEditSavedContent(saved.markdown);
+        setEditDocRev(saved.revision);
+        editDraftRef.current.savedContent = saved.markdown;
+        editDraftRef.current.docRev = saved.revision;
+      }
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      editInFlightRef.current = false;
+      setEditBusy(false);
+      if (pendingEditSaveRef.current) {
+        pendingEditSaveRef.current = false;
+        void saveInlineEdit();
+      }
+    }
+  };
+
+  const renderInlineEditor = (ent: Entity) => {
+    if (editingEntity?.id !== ent.id) return null;
+    return (
+      <div className="inline-edit-panel" aria-label={`Edit ${ent.title}`}>
+        <div className="inline-edit-grid">
+          <input
+            type="text"
+            className="text-input"
+            aria-label="Edit title"
+            value={editTitle}
+            onChange={(e) => setEditTitle(e.target.value)}
+            onBlur={() => void saveInlineEdit()}
+          />
+          <select
+            className="graph-select"
+            aria-label="Edit status"
+            value={editStatus}
+            onChange={(e) => {
+              setEditStatus(e.target.value);
+              void saveInlineEdit({ status: e.target.value });
+            }}
+          >
+            {["draft", "active", "on_hold", "waiting", "resolved", "completed", "cancelled"].map(
+              (st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ),
+            )}
+          </select>
+        </div>
+
+        <input
+          type="text"
+          className="text-input"
+          aria-label="Edit description"
+          placeholder="Short description..."
+          value={editDesc}
+          onChange={(e) => setEditDesc(e.target.value)}
+          onBlur={() => void saveInlineEdit()}
+        />
+
+        <textarea
+          className="inspector-textarea"
+          style={{ minHeight: 84 }}
+          aria-label="Edit content"
+          placeholder="Full Markdown content..."
+          value={editContent}
+          onChange={(e) => setEditContent(e.target.value)}
+          onBlur={() => void saveInlineEdit()}
+        />
+
+        <div className="view-toolbar">
+          <div className="graph-toolbar-group">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={editBusy}
+              onClick={() => void saveInlineEdit()}
+            >
+              {editBusy ? "Saving..." : "Save"}
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => setEditingEntity(null)}
+            >
+              Close
+            </button>
+          </div>
+          <EntityLifecycleActions
+            entity={editingEntity}
+            compact
+            onError={setErrorMsg}
+            onChanged={(action) => {
+              if (action !== "deactivate" && action !== "activate") {
+                setEditingEntity(null);
+              }
+              bumpDataVersion();
+            }}
+          />
+        </div>
+      </div>
+    );
+  };
 
   const load = useCallback(async () => {
     setErrorMsg(null);
@@ -145,7 +355,7 @@ export function SkillsView() {
     }
   };
 
-  const tabDefs: Array<{ id: KbTab; label: string }> = [
+  const tabDefs: Array<{ id: "skills" | "habits" | "metrics" | "decisions" | "people"; label: string }> = [
     { id: "skills", label: `Skills (${skills.length})` },
     { id: "habits", label: `Habits (${habits.length})` },
     { id: "metrics", label: `Metrics (${metrics.length})` },
@@ -226,16 +436,17 @@ export function SkillsView() {
             <p className="workspace-meta">No skills recorded yet.</p>
           ) : (
             skills.map((item) => (
-              <li key={item.skill.id} className="entity-row">
+              <li key={item.skill.id} className="entity-row" style={{ flexWrap: "wrap" }}>
                 <div className="entity-row-main">
                   <button
                     type="button"
                     className="entity-title-btn"
-                    onClick={() => setSelectedEntityId(item.skill.id)}
+                    onClick={() => inspectEntity(item.skill.id)}
                   >
                     {item.skill.title}
                   </button>
                   <div className="entity-meta-row">
+                    <EntityTypeBadge type={item.skill.type} compact />
                     <span className="status-badge">{item.level}</span>
                     {item.assessed_at && (
                       <span className="workspace-meta">assessed {item.assessed_at.slice(0, 10)}</span>
@@ -272,7 +483,16 @@ export function SkillsView() {
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={() => void openInlineEdit(item.skill)}
+                    aria-expanded={editingEntity?.id === item.skill.id}
+                  >
+                    Edit
+                  </button>
                 </div>
+                {renderInlineEditor(item.skill)}
               </li>
             ))
           )}
@@ -287,15 +507,19 @@ export function SkillsView() {
             habits.map((habit) => {
               const logs = habitLogs[habit.id] ?? [];
               return (
-                <li key={habit.id} className="entity-row">
+                <li key={habit.id} className="entity-row" style={{ flexWrap: "wrap" }}>
                   <div className="entity-row-main">
                     <button
                       type="button"
                       className="entity-title-btn"
-                      onClick={() => setSelectedEntityId(habit.id)}
+                      onClick={() => inspectEntity(habit.id)}
                     >
                       {habit.title}
                     </button>
+                    <div className="entity-meta-row">
+                      <EntityTypeBadge type={habit.type} compact />
+                      <span className="status-badge">{habit.status}</span>
+                    </div>
                     <div className="entity-reasons">
                       Recent: {logs.length === 0
                         ? "no occurrences logged"
@@ -326,7 +550,16 @@ export function SkillsView() {
                     >
                       Skip
                     </button>
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      onClick={() => void openInlineEdit(habit)}
+                      aria-expanded={editingEntity?.id === habit.id}
+                    >
+                      Edit
+                    </button>
                   </div>
+                  {renderInlineEditor(habit)}
                 </li>
               );
             })
@@ -347,16 +580,17 @@ export function SkillsView() {
                   : "";
               const latest = vals[vals.length - 1];
               return (
-                <li key={metric.id} className="entity-row">
+                <li key={metric.id} className="entity-row" style={{ flexWrap: "wrap" }}>
                   <div className="entity-row-main">
                     <button
                       type="button"
                       className="entity-title-btn"
-                      onClick={() => setSelectedEntityId(metric.id)}
+                      onClick={() => inspectEntity(metric.id)}
                     >
                       {metric.title} {unit ? `(${unit})` : ""}
                     </button>
                     <div className="entity-meta-row">
+                      <EntityTypeBadge type={metric.type} compact />
                       <span className="workspace-meta">
                         {latest
                           ? `Latest: ${latest.value}${unit ? ` ${unit}` : ""} (${latest.source})`
@@ -392,7 +626,16 @@ export function SkillsView() {
                     <button type="submit" className="graph-btn">
                       Log
                     </button>
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      onClick={() => void openInlineEdit(metric)}
+                      aria-expanded={editingEntity?.id === metric.id}
+                    >
+                      Edit
+                    </button>
                   </form>
+                  {renderInlineEditor(metric)}
                 </li>
               );
             })
@@ -412,7 +655,7 @@ export function SkillsView() {
                       <button
                         type="button"
                         className="entity-title-btn"
-                        onClick={() => setSelectedEntityId(d.entity.id)}
+                        onClick={() => inspectEntity(d.entity.id)}
                       >
                         [{d.entity.type}] {d.entity.title}
                       </button>
@@ -429,19 +672,53 @@ export function SkillsView() {
 
           <ul className="entity-list">
             {decisions.map((item) => (
-              <li key={item.id} className="entity-row">
+              <li key={item.id} className="entity-row" style={{ flexWrap: "wrap" }}>
                 <div className="entity-row-main">
                   <button
                     type="button"
                     className="entity-title-btn"
-                    onClick={() => setSelectedEntityId(item.id)}
+                    onClick={() => inspectEntity(item.id)}
                   >
-                    [{item.type}] {item.title}
+                    {item.title}
                   </button>
+                  <div className="entity-meta-row">
+                    <EntityTypeBadge type={item.type} compact />
+                    <span className="status-badge">{item.status}</span>
+                  </div>
                   {item.description && (
                     <div className="entity-reasons">{item.description}</div>
                   )}
                 </div>
+                <div className="entity-row-actions">
+                  <select
+                    className="graph-select"
+                    value={item.status}
+                    aria-label={`Status for ${item.title}`}
+                    onChange={async (e) => {
+                      try {
+                        await entityUpdate(item.id, { status: e.target.value }, item.revision);
+                        bumpDataVersion();
+                      } catch (err) {
+                        setErrorMsg(formatApiError(err));
+                      }
+                    }}
+                  >
+                    {["draft", "active", "on_hold", "resolved", "cancelled"].map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={() => void openInlineEdit(item)}
+                    aria-expanded={editingEntity?.id === item.id}
+                  >
+                    Edit
+                  </button>
+                </div>
+                {renderInlineEditor(item)}
               </li>
             ))}
           </ul>
@@ -454,19 +731,34 @@ export function SkillsView() {
             <p className="workspace-meta">No contacts or resources recorded yet.</p>
           ) : (
             peopleAndResources.map((item) => (
-              <li key={item.id} className="entity-row">
+              <li key={item.id} className="entity-row" style={{ flexWrap: "wrap" }}>
                 <div className="entity-row-main">
                   <button
                     type="button"
                     className="entity-title-btn"
-                    onClick={() => setSelectedEntityId(item.id)}
+                    onClick={() => inspectEntity(item.id)}
                   >
-                    [{item.type}] {item.title}
+                    {item.title}
                   </button>
+                  <div className="entity-meta-row">
+                    <EntityTypeBadge type={item.type} compact />
+                    <span className="status-badge">{item.status}</span>
+                  </div>
                   {item.description && (
                     <div className="entity-reasons">{item.description}</div>
                   )}
                 </div>
+                <div className="entity-row-actions">
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={() => void openInlineEdit(item)}
+                    aria-expanded={editingEntity?.id === item.id}
+                  >
+                    Edit
+                  </button>
+                </div>
+                {renderInlineEditor(item)}
               </li>
             ))
           )}

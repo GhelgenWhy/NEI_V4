@@ -170,11 +170,19 @@ export function TodayView() {
   };
 
   if (!summary) {
-    return <div className="workspace-meta">{errorMsg ?? "Loading Today..."}</div>;
+    return <div className="workspace-meta">{errorMsg ?? "Loading Tasks..."}</div>;
   }
+
+  const totalTasksCount =
+    summary.ready_tasks.length +
+    summary.waiting_tasks.length +
+    summary.blocked_tasks.length +
+    summary.scheduled_tasks.length +
+    summary.done_recent.length;
 
   const filterTabs: Array<{ id: TodayFilter; label: string; count: number }> = [
     { id: "overview", label: "Overview", count: summary.ready_tasks.length },
+    { id: "all", label: "All", count: totalTasksCount },
     { id: "ready", label: "Ready", count: summary.ready_tasks.length },
     { id: "overdue", label: "Overdue", count: summary.overdue_tasks.length },
     { id: "waiting", label: "Waiting", count: summary.waiting_tasks.length },
@@ -186,7 +194,7 @@ export function TodayView() {
   return (
     <div className="view-stack">
       <div className="view-toolbar">
-        <div className="filter-tabs" role="tablist" aria-label="Today task filter">
+        <div className="filter-tabs" role="tablist" aria-label="Tasks filter">
           {filterTabs.map((tab) => (
             <button
               key={tab.id}
@@ -220,9 +228,9 @@ export function TodayView() {
         </div>
       )}
 
-      {(filter === "overview" || filter === "ready") && (
+      {(filter === "overview" || filter === "all" || filter === "ready") && (
         <>
-          {filter === "overview" && (
+          {(filter === "overview" || filter === "all") && (
             <section className="view-section" aria-label="Selected Focus">
               <h2 className="view-section-title">
                 Selected Focus ({summary.focus_tasks.length})
@@ -250,7 +258,7 @@ export function TodayView() {
         </>
       )}
 
-      {(filter === "overview" || filter === "overdue") && summary.overdue_tasks.length > 0 && (
+      {(filter === "overview" || filter === "all" || filter === "overdue") && summary.overdue_tasks.length > 0 && (
         <section className="view-section" aria-label="Overdue Tasks">
           <h2 className="view-section-title">
             Overdue ({summary.overdue_tasks.length})
@@ -259,7 +267,7 @@ export function TodayView() {
         </section>
       )}
 
-      {filter === "overview" && summary.upcoming_deadlines.length > 0 && (
+      {(filter === "overview" || filter === "all") && summary.upcoming_deadlines.length > 0 && (
         <section className="view-section" aria-label="Upcoming Deadlines">
           <h2 className="view-section-title">
             Upcoming Deadlines (7d) ({summary.upcoming_deadlines.length})
@@ -268,7 +276,7 @@ export function TodayView() {
         </section>
       )}
 
-      {(filter === "overview" || filter === "waiting") && (
+      {(filter === "overview" || filter === "all" || filter === "waiting") && (
         <section className="view-section" aria-label="Waiting Tasks">
           <h2 className="view-section-title">
             Waiting ({summary.waiting_tasks.length})
@@ -281,7 +289,7 @@ export function TodayView() {
         </section>
       )}
 
-      {(filter === "overview" || filter === "blocked") && (
+      {(filter === "overview" || filter === "all" || filter === "blocked") && (
         <section className="view-section" aria-label="Blocked Tasks">
           <h2 className="view-section-title">
             Blocked ({summary.blocked_tasks.length})
@@ -294,7 +302,7 @@ export function TodayView() {
         </section>
       )}
 
-      {filter === "scheduled" && (
+      {(filter === "scheduled" || filter === "all") && (
         <section className="view-section" aria-label="Scheduled Tasks">
           <h2 className="view-section-title">
             Scheduled ({summary.scheduled_tasks.length})
@@ -307,7 +315,7 @@ export function TodayView() {
         </section>
       )}
 
-      {filter === "done" && (
+      {(filter === "done" || filter === "all") && (
         <section className="view-section" aria-label="Completed Tasks">
           <h2 className="view-section-title">
             Recently Done ({summary.done_recent.length})

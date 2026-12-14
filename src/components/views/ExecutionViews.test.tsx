@@ -452,7 +452,7 @@ describe("Stage 3 Execution Views", () => {
     const completedTabAfter = await screen.findByRole("tab", { name: /Completed \(/i });
     expect(completedTabAfter).toHaveAttribute("aria-selected", "true");
 
-    await user.click(screen.getByRole("button", { name: /Today/i }));
+    await user.click(screen.getByRole("button", { name: /Tasks/i }));
     const waitingTabAfter = await screen.findByRole("tab", { name: /Waiting \(/i });
     expect(waitingTabAfter).toHaveAttribute("aria-selected", "true");
   });

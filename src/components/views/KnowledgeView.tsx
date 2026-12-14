@@ -33,6 +33,7 @@ import {
   type AttachmentRecord,
   type BacklinkItem,
   type DocumentRecord,
+  type Entity,
   type EntityType,
   type EntityWithDetails,
   type ImportPreview,
@@ -157,6 +158,18 @@ export function KnowledgeView() {
   const [busy, setBusy] = useState(false);
 
   const editorActionRef = useRef<MarkdownEditorHandle | null>(null);
+  const allLoadedEntitiesRef = useRef<Entity[]>( []);
+  const seenTopFoldersRef = useRef<Set<string>>(new Set());
+  const loadedEntityIdRef = useRef<string | null>(null);
+  const saveInFlightRef = useRef(false);
+  const activeEntityRef = useRef<EntityWithDetails | null>(null);
+  activeEntityRef.current = activeEntity;
+  const docRef = useRef<DocumentRecord | null>(null);
+  docRef.current = doc;
+  const titleDraftRef = useRef(titleDraft);
+  titleDraftRef.current = titleDraft;
+  const draftMarkdownRef = useRef(draftMarkdown);
+  draftMarkdownRef.current = draftMarkdown;
 
   // Obsidian Import Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -191,6 +204,7 @@ export function KnowledgeView() {
     () => searchResult.items.map((hit) => hit.entity),
     [searchResult],
   );
+  allLoadedEntitiesRef.current = allLoadedEntities;
 
   const folderTree = useMemo(
     () => buildKnowledgeTree(allLoadedEntities, extraFolders),
@@ -202,21 +216,39 @@ export function KnowledgeView() {
     return paths.length > 0 ? paths : ["Knowledge", "Notes", "Resources"];
   }, [folderTree]);
 
-  // Auto-expand top-level folders whenever new ones appear
+  // Auto-expand genuinely new top-level folders once without overriding manual collapse.
   useEffect(() => {
+    const newlyDiscovered: string[] = [];
+    for (const node of folderTree) {
+      if (!seenTopFoldersRef.current.has(node.path)) {
+        seenTopFoldersRef.current.add(node.path);
+        newlyDiscovered.push(node.path);
+      }
+    }
+    if (newlyDiscovered.length === 0) return;
     setExpandedFolders((prev) => {
+      if (prev.size >= 12) return prev;
       const next = new Set(prev);
-      for (const node of folderTree) {
-        if (!prev.has(node.path) && prev.size < 12) {
-          next.add(node.path);
+      let added = false;
+      for (const path of newlyDiscovered) {
+        if (!next.has(path) && next.size < 12) {
+          next.add(path);
+          added = true;
         }
       }
-      return next;
+      return added ? next : prev;
     });
-  }, [folderTree]);
+  }, [folderTree, setExpandedFolders]);
+
+  const isDirty =
+    (doc !== null && draftMarkdown !== doc.markdown) ||
+    (activeEntity !== null && titleDraft.trim() !== activeEntity.title);
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
 
   const loadEntityKnowledge = useCallback(async () => {
     if (!selectedEntityId) {
+      loadedEntityIdRef.current = null;
       setActiveEntity(null);
       setDoc(null);
       setTitleDraft("");
@@ -225,6 +257,7 @@ export function KnowledgeView() {
       setAttachments([]);
       return;
     }
+    const isSameEntity = loadedEntityIdRef.current === selectedEntityId;
     try {
       const [docRec, bl, att, entDetails] = await Promise.all([
         documentGet(selectedEntityId),
@@ -232,17 +265,24 @@ export function KnowledgeView() {
         attachmentList(selectedEntityId),
         entityGet(selectedEntityId).catch(() => null),
       ]);
-      setDoc(docRec);
-      setDraftMarkdown(docRec.markdown);
       setBacklinks(bl);
       setAttachments(att);
 
-      const fallback = allLoadedEntities.find((e) => e.id === selectedEntityId);
+      const fallback = allLoadedEntitiesRef.current.find((e) => e.id === selectedEntityId);
       const resolvedEntity: EntityWithDetails | null = entDetails
         ? entDetails
         : fallback
           ? { ...fallback, task_details: null }
           : null;
+
+      // Never clobber unsaved typing on the currently open note during background refreshes.
+      if (isSameEntity && isDirtyRef.current) {
+        return;
+      }
+
+      loadedEntityIdRef.current = selectedEntityId;
+      setDoc(docRec);
+      setDraftMarkdown(docRec.markdown);
       setActiveEntity(resolvedEntity);
       if (resolvedEntity) {
         setTitleDraft(resolvedEntity.title);
@@ -253,42 +293,61 @@ export function KnowledgeView() {
     } catch (err) {
       setErrorMsg(formatApiError(err));
     }
-  }, [selectedEntityId, allLoadedEntities]);
+  }, [selectedEntityId, setActiveFolder]);
 
   useEffect(() => {
     void loadEntityKnowledge();
   }, [loadEntityKnowledge, dataVersion]);
 
-  const isDirty =
-    (doc !== null && draftMarkdown !== doc.markdown) ||
-    (activeEntity !== null && titleDraft.trim() !== activeEntity.title);
-
   const handleSaveDoc = useCallback(async () => {
-    if (!selectedEntityId || !doc) return;
+    const curEntityId = loadedEntityIdRef.current ?? selectedEntityId;
+    const curDoc = docRef.current;
+    const curEntity = activeEntityRef.current;
+    if (!curEntityId || !curDoc || saveInFlightRef.current) return;
+
+    const nextTitle = titleDraftRef.current.trim();
+    const nextMarkdown = draftMarkdownRef.current;
+    const titleChanged =
+      curEntity !== null && nextTitle.length > 0 && nextTitle !== curEntity.title;
+    const mdChanged = nextMarkdown !== curDoc.markdown;
+    if (!titleChanged && !mdChanged) return;
+
+    saveInFlightRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     try {
-      if (
-        activeEntity &&
-        titleDraft.trim() &&
-        titleDraft.trim() !== activeEntity.title
-      ) {
-        const updated = await entityUpdate(
-          activeEntity.id,
-          { title: titleDraft.trim() },
-          activeEntity.revision,
+      let latestEntity = curEntity;
+      if (titleChanged && curEntity) {
+        latestEntity = await entityUpdate(
+          curEntity.id,
+          { title: nextTitle },
+          curEntity.revision,
         );
-        setActiveEntity(updated);
+        setActiveEntity(latestEntity);
+        activeEntityRef.current = latestEntity;
       }
-      const saved = await documentSave(selectedEntityId, draftMarkdown, doc.revision);
-      setDoc(saved);
+      if (mdChanged) {
+        const saved = await documentSave(curEntityId, nextMarkdown, curDoc.revision);
+        setDoc(saved);
+        docRef.current = saved;
+      }
       bumpDataVersion();
     } catch (err) {
       setErrorMsg(formatApiError(err));
     } finally {
+      saveInFlightRef.current = false;
       setBusy(false);
     }
-  }, [selectedEntityId, doc, draftMarkdown, activeEntity, titleDraft, bumpDataVersion]);
+  }, [selectedEntityId, bumpDataVersion]);
+
+  // Debounced auto-save after 1000ms idle typing
+  useEffect(() => {
+    if (!isDirty || !selectedEntityId || !doc) return;
+    const timer = window.setTimeout(() => {
+      void handleSaveDoc();
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [isDirty, selectedEntityId, doc, draftMarkdown, titleDraft, handleSaveDoc]);
 
   const handleNewNoteInFolder = async (folder?: string) => {
     const targetFolder = folder ?? activeFolder;
@@ -1156,6 +1215,7 @@ export function KnowledgeView() {
                 mode={editorMode}
                 onWikilinkClick={handleWikilinkClick}
                 onSaveShortcut={() => void handleSaveDoc()}
+                onBlur={() => void handleSaveDoc()}
                 editorActionRef={editorActionRef}
               />
             </div>

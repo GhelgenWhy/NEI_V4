@@ -191,6 +191,87 @@
   border-radius: 16px;
 }
 
+.nei-quick-note {
+  min-width: 240px;
+  max-width: 340px;
+  background: var(--bg-elevated);
+}
+
+.nei-quick-note-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nei-quick-note-title {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 1px 2px;
+}
+
+.nei-quick-note-title:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+
+.nei-quick-note-body {
+  width: 100%;
+  min-height: 92px;
+  padding: 6px 7px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.nei-quick-note-body:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.graph-focus-breadcrumbs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 6px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
+.graph-breadcrumb-btn {
+  background: transparent;
+  border: none;
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: var(--text-xs);
+}
+
+.graph-breadcrumb-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.graph-breadcrumb-current {
+  font-weight: 600;
+  color: var(--text-primary);
+  padding: 0 4px;
+}
+
 .graph-canvas-wrap[data-zoom-tier="far"] .nei-node {
   padding: 8px 10px;
   gap: 4px;

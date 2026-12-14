@@ -192,7 +192,8 @@ describe("Stage 4 Knowledge, Search, Timeline, and Sanitization", () => {
     await user.click(screen.getByRole("button", { name: "Import Obsidian Vault" }));
     const dirInput = await screen.findByLabelText("Source Obsidian folder");
     await user.type(dirInput, "D:\\Obsidian");
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    const importDialog = screen.getByRole("dialog", { name: "Import Obsidian vault" });
+    await user.click(within(importDialog).getByRole("button", { name: "Preview" }));
 
     await waitFor(() => {
       expect(mocked.obsidianImportPreview).toHaveBeenCalledWith("D:\\Obsidian");
@@ -290,6 +291,36 @@ describe("Stage 4 Knowledge, Search, Timeline, and Sanitization", () => {
     await user.click(within(screen.getByLabelText("Batch note actions")).getByRole("button", { name: "Trash" }));
     await waitFor(() => {
       expect(mocked.entityTrash).toHaveBeenCalledWith("k-1", 1);
+    });
+  });
+
+  it("keeps manually collapsed folders collapsed and saves title/document edits on blur without overwriting", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Collapse "Knowledge" folder -> must stay collapsed!
+    const explorer = await screen.findByRole("complementary", { name: "Knowledge file explorer" });
+    const folderBtn = await within(explorer).findByRole("button", { name: /^Knowledge/i });
+    expect(folderBtn).toHaveAttribute("aria-expanded", "true");
+    await user.click(folderBtn);
+    await waitFor(() => {
+      expect(folderBtn).toHaveAttribute("aria-expanded", "false");
+    });
+
+    // Re-expand and open note -> edit title and blur to auto-save
+    await user.click(folderBtn);
+    await user.click(await screen.findByRole("button", { name: /SQLite Architecture/i }));
+    const noteTitleInput = await screen.findByLabelText("Note title");
+    await user.clear(noteTitleInput);
+    await user.type(noteTitleInput, "SQLite WAL Guide");
+    noteTitleInput.blur();
+
+    await waitFor(() => {
+      expect(mocked.entityUpdate).toHaveBeenCalledWith(
+        "k-1",
+        { title: "SQLite WAL Guide" },
+        1,
+      );
     });
   });
 });

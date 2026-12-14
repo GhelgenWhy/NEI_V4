@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  documentGet,
+  documentSave,
   entityCreate,
   entityGet,
   entityList,
   entityUpdate,
   formatApiError,
   historyList,
+  historyRedo,
   historyUndo,
   projectNextAction,
   relationCreate,
@@ -28,6 +31,7 @@ import { PanelRightClose } from "lucide-react";
 import { useUiStore } from "../state/uiStore";
 import { EntityLifecycleActions } from "./EntityLifecycleActions";
 import { EntityTypeBadge } from "./EntityTypeBadge";
+import { sanitizeMarkdownHtml } from "./MarkdownEditor";
 
 const ENTITY_TYPES: EntityType[] = [
   "area",
@@ -123,6 +127,10 @@ export function Inspector() {
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [content, setContent] = useState("");
+  const [savedContent, setSavedContent] = useState("");
+  const [docRevision, setDocRevision] = useState(0);
+  const [contentMode, setContentMode] = useState<"edit" | "preview">("edit");
   const [entityType, setEntityType] = useState<EntityType>("task");
   const [status, setStatus] = useState("todo");
   const [priority, setPriority] = useState<string>("");
@@ -136,36 +144,83 @@ export function Inspector() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<TransitionWarning[]>([]);
   const [busy, setBusy] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+
+  const loadedEntityIdRef = useRef<string | null>(null);
+  const detailsRef = useRef<EntityWithDetails | null>(null);
+  detailsRef.current = details;
+  const savedContentRef = useRef(savedContent);
+  savedContentRef.current = savedContent;
+  const docRevisionRef = useRef(docRevision);
+  docRevisionRef.current = docRevision;
+  const saveInFlightRef = useRef(false);
+  const pendingSaveRef = useRef(false);
+  const draftRef = useRef({
+    title,
+    description,
+    content,
+    entityType,
+    status,
+    priority,
+    dueDate,
+    waitingReason,
+  });
+  draftRef.current = {
+    title,
+    description,
+    content,
+    entityType,
+    status,
+    priority,
+    dueDate,
+    waitingReason,
+  };
+
+  const hasUnsavedChanges = (ent: EntityWithDetails | null, savedMd: string) => {
+    if (!ent) return false;
+    const d = draftRef.current;
+    const curPriority = ent.priority === null ? "" : String(ent.priority);
+    const curDue = ent.task_details?.due_date ?? "";
+    const curWait = ent.task_details?.waiting_reason ?? "";
+    return (
+      d.title !== ent.title ||
+      d.description !== ent.description ||
+      d.content !== savedMd ||
+      d.entityType !== ent.type ||
+      d.status !== ent.status ||
+      d.priority !== curPriority ||
+      d.dueDate !== curDue ||
+      d.waitingReason !== curWait
+    );
+  };
 
   const loadSelected = useCallback(async () => {
     if (!vaultInfo || !selectedEntityId) {
+      loadedEntityIdRef.current = null;
       setDetails(null);
       setRelations([]);
       setNextAction(null);
+      setContent("");
+      setSavedContent("");
+      setDocRevision(0);
       return;
     }
 
+    const isSameEntity = loadedEntityIdRef.current === selectedEntityId;
     setErrorMsg(null);
     try {
-      const [ent, rels, list, ws, hist] = await Promise.all([
+      const [ent, docRec, rels, list, ws, hist] = await Promise.all([
         entityGet(selectedEntityId),
+        documentGet(selectedEntityId).catch(() => null),
         relationList({ entity_id: selectedEntityId }),
         entityList({ limit: 300 }),
         workspaceGet(activeWorkspaceId).catch(() => null),
         historyList(selectedEntityId, 10).catch(() => []),
       ]);
 
-      setDetails(ent);
       setRelations(rels);
       setAllEntities(list);
       setHistoryItems(hist);
-      setTitle(ent.title);
-      setDescription(ent.description);
-      setEntityType(ent.type);
-      setStatus(ent.status);
-      setPriority(ent.priority === null ? "" : String(ent.priority));
-      setDueDate(ent.task_details?.due_date ?? "");
-      setWaitingReason(ent.task_details?.waiting_reason ?? "");
 
       const pos = ws?.positions.find((p) => p.entity_id === ent.id);
       setIsPinned(pos?.pinned ?? false);
@@ -179,6 +234,29 @@ export function Inspector() {
       } else {
         setNextAction(null);
       }
+
+      if (isSameEntity && hasUnsavedChanges(detailsRef.current, savedContentRef.current)) {
+        return;
+      }
+
+      loadedEntityIdRef.current = selectedEntityId;
+      setDetails(ent);
+      detailsRef.current = ent;
+      setTitle(ent.title);
+      setDescription(ent.description);
+      const md = docRec?.markdown ?? "";
+      setContent(md);
+      setSavedContent(md);
+      savedContentRef.current = md;
+      const dRev = docRec?.revision ?? 0;
+      setDocRevision(dRev);
+      docRevisionRef.current = dRev;
+      setEntityType(ent.type);
+      setStatus(ent.status);
+      setPriority(ent.priority === null ? "" : String(ent.priority));
+      setDueDate(ent.task_details?.due_date ?? "");
+      setWaitingReason(ent.task_details?.waiting_reason ?? "");
+      setSaveState("idle");
     } catch (err) {
       setErrorMsg(formatApiError(err));
     }
@@ -188,6 +266,124 @@ export function Inspector() {
     setWarnings([]);
     void loadSelected();
   }, [loadSelected, dataVersion]);
+
+  const persistDraftChanges = useCallback(
+    async (override?: Partial<typeof draftRef.current>) => {
+      const curDetails = detailsRef.current;
+      if (!curDetails) return;
+      if (override) {
+        draftRef.current = { ...draftRef.current, ...override };
+      }
+
+      if (saveInFlightRef.current) {
+        pendingSaveRef.current = true;
+        return;
+      }
+
+      const d = draftRef.current;
+      const curPriority = curDetails.priority === null ? "" : String(curDetails.priority);
+      const curDue = curDetails.task_details?.due_date ?? "";
+      const curWait = curDetails.task_details?.waiting_reason ?? "";
+      const nextTitle = d.title.trim();
+
+      const entityFieldChanged =
+        (nextTitle.length > 0 && nextTitle !== curDetails.title) ||
+        d.description !== curDetails.description ||
+        d.entityType !== curDetails.type ||
+        d.status !== curDetails.status ||
+        d.priority !== curPriority ||
+        (d.entityType === "task" && (d.dueDate !== curDue || d.waitingReason !== curWait));
+      const contentChanged = d.content !== savedContentRef.current;
+
+      if (!entityFieldChanged && !contentChanged) {
+        return;
+      }
+
+      saveInFlightRef.current = true;
+      setBusy(true);
+      setSaveState("saving");
+      setErrorMsg(null);
+      setWarnings([]);
+      try {
+        let updatedEntity = curDetails;
+        if (entityFieldChanged) {
+          let currentRevision = curDetails.revision;
+          if (
+            curDetails.type === "task" &&
+            d.entityType === "task" &&
+            d.status !== curDetails.status
+          ) {
+            const tr = await taskTransition(
+              curDetails.id,
+              d.status as TaskStatus,
+              currentRevision,
+            );
+            currentRevision = tr.entity.revision;
+            updatedEntity = tr.entity;
+            setWarnings(tr.warnings);
+          }
+
+          updatedEntity = await entityUpdate(
+            curDetails.id,
+            {
+              type: d.entityType !== curDetails.type ? d.entityType : undefined,
+              title: nextTitle.length > 0 ? nextTitle : curDetails.title,
+              description: d.description,
+              status:
+                curDetails.type === "task" &&
+                d.entityType === "task" &&
+                d.status !== curDetails.status
+                  ? undefined
+                  : d.status,
+              priority: d.priority === "" ? null : Number(d.priority),
+              task_details:
+                d.entityType === "task"
+                  ? {
+                      due_date: d.dueDate.trim() === "" ? null : d.dueDate.trim(),
+                      waiting_reason:
+                        d.waitingReason.trim() === "" ? null : d.waitingReason.trim(),
+                    }
+                  : undefined,
+            },
+            currentRevision,
+          );
+          detailsRef.current = updatedEntity;
+          setDetails(updatedEntity);
+        }
+
+        if (contentChanged) {
+          const savedDoc = await documentSave(
+            curDetails.id,
+            d.content,
+            docRevisionRef.current,
+          );
+          setSavedContent(savedDoc.markdown);
+          savedContentRef.current = savedDoc.markdown;
+          setDocRevision(savedDoc.revision);
+          docRevisionRef.current = savedDoc.revision;
+        }
+
+        setSaveState("saved");
+        bumpDataVersion();
+      } catch (err) {
+        setSaveState("idle");
+        setErrorMsg(formatApiError(err));
+      } finally {
+        saveInFlightRef.current = false;
+        setBusy(false);
+        if (pendingSaveRef.current) {
+          pendingSaveRef.current = false;
+          void persistDraftChanges();
+        }
+      }
+    },
+    [bumpDataVersion],
+  );
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistDraftChanges();
+  };
 
   if (!rightOpen) {
     return null;
@@ -232,50 +428,6 @@ export function Inspector() {
         : GENERIC_STATUSES;
 
   const entityNameById = new Map(allEntities.map((e) => [e.id, e.title]));
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setErrorMsg(null);
-    setWarnings([]);
-    try {
-      let currentRevision = details.revision;
-      if (details.type === "task" && entityType === "task" && status !== details.status) {
-        const tr = await taskTransition(details.id, status as TaskStatus, currentRevision);
-        currentRevision = tr.entity.revision;
-        setWarnings(tr.warnings);
-      }
-
-      await entityUpdate(
-        details.id,
-        {
-          type: entityType !== details.type ? entityType : undefined,
-          title,
-          description,
-          status:
-            details.type === "task" && entityType === "task" && status !== details.status
-              ? undefined
-              : status,
-          priority: priority === "" ? null : Number(priority),
-          task_details:
-            entityType === "task"
-              ? {
-                  due_date: dueDate.trim() === "" ? null : dueDate.trim(),
-                  waiting_reason:
-                    waitingReason.trim() === "" ? null : waitingReason.trim(),
-                }
-              : undefined,
-        },
-        currentRevision,
-      );
-
-      bumpDataVersion();
-    } catch (err) {
-      setErrorMsg(formatApiError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleTogglePin = async () => {
     try {
@@ -403,7 +555,11 @@ export function Inspector() {
             id="insp-title"
             className="inspector-input"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setSaveState("idle");
+            }}
+            onBlur={() => void persistDraftChanges()}
           />
         </div>
 
@@ -416,7 +572,18 @@ export function Inspector() {
               id="insp-type"
               className="inspector-select"
               value={entityType}
-              onChange={(e) => setEntityType(e.target.value as EntityType)}
+              onChange={(e) => {
+                const nextType = e.target.value as EntityType;
+                setEntityType(nextType);
+                const nextStatus =
+                  nextType === "task" && !TASK_STATUSES.includes(status as TaskStatus)
+                    ? "todo"
+                    : nextType === "project" && !PROJECT_STATUSES.includes(status)
+                      ? "active"
+                      : status;
+                setStatus(nextStatus);
+                void persistDraftChanges({ entityType: nextType, status: nextStatus });
+              }}
               aria-label="Entity type"
             >
               {ENTITY_TYPES.map((t) => (
@@ -428,7 +595,11 @@ export function Inspector() {
             <select
               className="inspector-select"
               value={status}
-              onChange={(e) => setStatus(e.target.value)}
+              onChange={(e) => {
+                const nextStatus = e.target.value;
+                setStatus(nextStatus);
+                void persistDraftChanges({ status: nextStatus });
+              }}
               aria-label="Entity status"
             >
               {statusOptions.map((st) => (
@@ -448,7 +619,11 @@ export function Inspector() {
             id="insp-priority"
             className="inspector-select"
             value={priority}
-            onChange={(e) => setPriority(e.target.value)}
+            onChange={(e) => {
+              const nextP = e.target.value;
+              setPriority(nextP);
+              void persistDraftChanges({ priority: nextP });
+            }}
           >
             <option value="">None</option>
             <option value="1">P1 (Highest)</option>
@@ -468,7 +643,11 @@ export function Inspector() {
               className="inspector-input"
               placeholder="2026-12-31"
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={(e) => {
+                setDueDate(e.target.value);
+                setSaveState("idle");
+              }}
+              onBlur={() => void persistDraftChanges()}
             />
             <label className="inspector-label" htmlFor="insp-wait">
               Waiting Reason
@@ -478,7 +657,11 @@ export function Inspector() {
               className="inspector-input"
               placeholder="Optional waiting reason..."
               value={waitingReason}
-              onChange={(e) => setWaitingReason(e.target.value)}
+              onChange={(e) => {
+                setWaitingReason(e.target.value);
+                setSaveState("idle");
+              }}
+              onBlur={() => void persistDraftChanges()}
             />
           </div>
         )}
@@ -490,15 +673,60 @@ export function Inspector() {
           <textarea
             id="insp-desc"
             className="inspector-textarea"
+            placeholder="Short summary..."
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              setSaveState("idle");
+            }}
+            onBlur={() => void persistDraftChanges()}
           />
+        </div>
+
+        <div className="inspector-section">
+          <div className="inspector-row" style={{ justifyContent: "space-between" }}>
+            <label className="inspector-label" htmlFor="insp-content">
+              Content (Markdown)
+            </label>
+            <button
+              type="button"
+              className="graph-filter-mini-btn"
+              onClick={() => setContentMode((m) => (m === "edit" ? "preview" : "edit"))}
+            >
+              {contentMode === "edit" ? "Preview" : "Edit"}
+            </button>
+          </div>
+          {contentMode === "edit" ? (
+            <textarea
+              id="insp-content"
+              className="inspector-textarea"
+              style={{ minHeight: 110 }}
+              placeholder="Full body content, notes, details..."
+              value={content}
+              onChange={(e) => {
+                setContent(e.target.value);
+                setSaveState("idle");
+              }}
+              onBlur={() => void persistDraftChanges()}
+            />
+          ) : (
+            <div
+              className="md-preview"
+              style={{ minHeight: 110, padding: "8px 10px" }}
+              dangerouslySetInnerHTML={{
+                __html: sanitizeMarkdownHtml(content || "_No content yet_"),
+              }}
+            />
+          )}
         </div>
 
         <div className="inspector-row">
           <button type="submit" className="btn-primary" disabled={busy}>
             {busy ? "Saving..." : "Save Changes"}
           </button>
+          {saveState === "saved" && !busy && (
+            <span className="workspace-meta">Saved</span>
+          )}
         </div>
       </form>
 
@@ -636,22 +864,40 @@ export function Inspector() {
                 <span>
                   {cs.summary} ({cs.actor_type})
                 </span>
-                {idx === 0 && !cs.source_ref?.startsWith("undo:") && (
+                {idx === 0 && cs.source_ref?.startsWith("undo:") ? (
                   <button
                     type="button"
                     className="graph-btn"
                     onClick={async () => {
                       setErrorMsg(null);
                       try {
-                        await historyUndo(cs.id);
+                        await historyRedo(cs.id);
                         bumpDataVersion();
                       } catch (err) {
                         setErrorMsg(formatApiError(err));
                       }
                     }}
                   >
-                    Undo
+                    Redo
                   </button>
+                ) : (
+                  idx === 0 && (
+                    <button
+                      type="button"
+                      className="graph-btn"
+                      onClick={async () => {
+                        setErrorMsg(null);
+                        try {
+                          await historyUndo(cs.id);
+                          bumpDataVersion();
+                        } catch (err) {
+                          setErrorMsg(formatApiError(err));
+                        }
+                      }}
+                    >
+                      Undo
+                    </button>
+                  )
                 )}
               </li>
             ))}

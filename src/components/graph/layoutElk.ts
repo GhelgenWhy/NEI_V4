@@ -65,6 +65,13 @@ export function estimateExpandedNodeDimensions(
     };
   }
 
+  if (entity.properties_json?.quick_note === true) {
+    return {
+      width: Math.ceil(Math.max(node.measured?.width ?? 0, 265)),
+      height: Math.ceil(Math.max(node.measured?.height ?? 0, 175)),
+    };
+  }
+
   const { py: padY, px: padX, gap } = DENSITY_PADDING[nodeDensity];
   const titleFontPx = TITLE_FONT_PX[nodeSize];
 

@@ -26,6 +26,7 @@ export interface GraphWorkspaceFilters {
 
 export type TodayFilter =
   | "overview"
+  | "all"
   | "ready"
   | "blocked"
   | "waiting"
@@ -66,6 +67,7 @@ const VALID_ENTITY_TYPES = new Set<string>(ALL_ENTITY_TYPES);
 const VALID_RELATION_TYPES = new Set<string>(ALL_RELATION_TYPES);
 const VALID_TODAY_FILTERS = new Set<string>([
   "overview",
+  "all",
   "ready",
   "blocked",
   "waiting",
@@ -86,6 +88,17 @@ export const DEFAULT_GRAPH_FILTERS: GraphWorkspaceFilters = {
   showDeactivated: false,
   focusDepth: 2,
 };
+
+export function getDefaultGraphFiltersForMode(mode?: string | null): GraphWorkspaceFilters {
+  const isGlobal = !mode || mode === "global";
+  return {
+    entityTypes: isGlobal ? [...DEFAULT_GRAPH_ENTITY_TYPES] : [...ALL_ENTITY_TYPES],
+    relationTypes: [...ALL_RELATION_TYPES],
+    includeArchived: false,
+    showDeactivated: false,
+    focusDepth: 2,
+  };
+}
 
 export function createDefaultViewFilters(): PersistedViewFilters {
   return {
@@ -150,7 +163,7 @@ export function normalizeGraphWorkspaceFilters(raw: unknown): GraphWorkspaceFilt
     : [...ALL_RELATION_TYPES];
 
   const depthRaw = typeof rec.focusDepth === "number" ? Math.round(rec.focusDepth) : 2;
-  const focusDepth = depthRaw >= 1 && depthRaw <= 3 ? depthRaw : 2;
+  const focusDepth = depthRaw >= 1 && depthRaw <= 5 ? depthRaw : 2;
 
   return {
     entityTypes,
@@ -185,7 +198,7 @@ export function parseWorkspaceQueryFilters(
   }
   if (typeof rec.focus_depth === "number") {
     const d = Math.round(rec.focus_depth);
-    if (d >= 1 && d <= 3) {
+    if (d >= 1 && d <= 5) {
       patch.focusDepth = d;
     }
   }

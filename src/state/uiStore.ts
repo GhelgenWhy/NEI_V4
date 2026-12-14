@@ -31,8 +31,8 @@ export interface NavItemDef {
 export const NAV_ITEMS: NavItemDef[] = [
   {
     id: "today",
-    label: "Today",
-    description: "Focus, ready tasks, upcoming deadlines, waiting items, and inbox.",
+    label: "Tasks",
+    description: "Actionable tasks by readiness, focus, deadlines, waiting, and blockers.",
   },
   {
     id: "graph",
@@ -134,13 +134,16 @@ interface UiState {
   graphNavStack: GraphNavEntry[];
   pendingRestoreViewport: ViewportJson | null;
   dataVersion: number;
+  toastMessage: string | null;
   setActiveSection: (section: NavSection) => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
   toggleLeft: () => void;
   toggleRight: () => void;
+  setRightOpen: (open: boolean) => void;
   setLeftWidth: (width: number) => void;
   setRightWidth: (width: number) => void;
+  setToastMessage: (msg: string | null) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setQuickCaptureOpen: (open: boolean) => void;
   setProposalsModalOpen: (open: boolean) => void;
@@ -156,6 +159,8 @@ interface UiState {
     currentViewport: ViewportJson,
   ) => void;
   popGraphNav: () => void;
+  jumpToGraphNavIndex: (index: number) => void;
+  exitFocusGraph: () => void;
   clearPendingRestoreViewport: () => void;
   bumpDataVersion: () => void;
 }
@@ -183,6 +188,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   graphNavStack: [],
   pendingRestoreViewport: null,
   dataVersion: 0,
+  toastMessage: null,
 
   setActiveSection: (activeSection) => set({ activeSection }),
 
@@ -243,6 +249,21 @@ export const useUiStore = create<UiState>((set, get) => ({
     });
   },
 
+  setRightOpen: (rightOpen) => {
+    set({ rightOpen });
+    const s = get();
+    writeStoredPrefs({
+      theme: s.theme,
+      leftOpen: s.leftOpen,
+      leftWidth: s.leftWidth,
+      rightOpen,
+      rightWidth: s.rightWidth,
+      activeWorkspaceId: s.activeWorkspaceId,
+    });
+  },
+
+  setToastMessage: (toastMessage) => set({ toastMessage }),
+
   setLeftWidth: (width) => {
     const leftWidth = clampLeftWidth(width);
     set({ leftWidth });
@@ -298,6 +319,22 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
   pushFocusGraph: (rootId, label, currentViewport) => {
     const s = get();
+    if (s.focusRootId === rootId) {
+      if (s.activeSection !== "graph") {
+        set({ activeSection: "graph" });
+      }
+      return;
+    }
+    const existingIdx = s.graphNavStack.findIndex((entry) => entry.focusRootId === rootId);
+    if (existingIdx >= 0) {
+      set({
+        graphNavStack: s.graphNavStack.slice(0, existingIdx),
+        focusRootId: rootId,
+        focusLabel: label,
+        activeSection: "graph",
+      });
+      return;
+    }
     set({
       graphNavStack: [
         ...s.graphNavStack,
@@ -326,6 +363,31 @@ export const useUiStore = create<UiState>((set, get) => ({
       focusRootId: prev.focusRootId,
       focusLabel: prev.focusRootId ? prev.label : null,
       pendingRestoreViewport: prev.viewport,
+    });
+  },
+  jumpToGraphNavIndex: (index) => {
+    const s = get();
+    if (index < 0 || index >= s.graphNavStack.length) {
+      return;
+    }
+    const target = s.graphNavStack[index];
+    set({
+      graphNavStack: s.graphNavStack.slice(0, index),
+      activeWorkspaceId: target.workspaceId,
+      focusRootId: target.focusRootId,
+      focusLabel: target.focusRootId ? target.label : null,
+      pendingRestoreViewport: target.viewport,
+    });
+  },
+  exitFocusGraph: () => {
+    const s = get();
+    const base = s.graphNavStack[0];
+    set({
+      graphNavStack: [],
+      activeWorkspaceId: base ? base.workspaceId : s.activeWorkspaceId,
+      focusRootId: null,
+      focusLabel: null,
+      pendingRestoreViewport: base ? base.viewport : null,
     });
   },
   clearPendingRestoreViewport: () => set({ pendingRestoreViewport: null }),

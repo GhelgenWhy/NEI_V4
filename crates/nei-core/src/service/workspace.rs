@@ -271,6 +271,36 @@ pub fn update_workspace(
     Ok(after)
 }
 
+pub fn delete_workspace(vault: &Vault, id: &str, actor: &Actor) -> DomainResult<()> {
+    if id == DEFAULT_GLOBAL_WORKSPACE_ID {
+        return Err(DomainError::Validation(
+            "cannot delete the default global board".to_string(),
+        ));
+    }
+
+    let mut conn = vault.connect()?;
+    let tx = conn.transaction()?;
+
+    let before = fetch_workspace_conn(&tx, id)?.workspace;
+    tx.execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
+
+    record_change_set(
+        &tx,
+        actor,
+        None,
+        &format!("Deleted workspace '{}'", before.name),
+        &[ChangeEntry {
+            entity_or_relation_id: id.to_string(),
+            operation: "workspace.delete".to_string(),
+            before_json: Some(serde_json::to_value(&before)?),
+            after_json: None,
+        }],
+    )?;
+
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn save_canvas_positions(
     vault: &Vault,
     workspace_id: &str,
@@ -286,6 +316,7 @@ pub fn save_canvas_positions(
 
     fetch_workspace_conn(&tx, workspace_id)?;
 
+    let mut before_positions: Vec<Option<CanvasPosition>> = Vec::with_capacity(positions.len());
     for pos in &positions {
         if !pos.x.is_finite() || !pos.y.is_finite() {
             return Err(DomainError::Validation(
@@ -293,6 +324,17 @@ pub fn save_canvas_positions(
             ));
         }
         fetch_entity_conn(&tx, &pos.entity_id)?;
+        let prev = tx
+            .query_row(
+                "SELECT workspace_id, entity_id, x, y, width, height, pinned
+                 FROM canvas_positions
+                 WHERE workspace_id = ?1 AND entity_id = ?2",
+                params![workspace_id, pos.entity_id],
+                row_to_position,
+            )
+            .optional()?;
+        before_positions.push(prev);
+
         tx.execute(
             "INSERT INTO canvas_positions (workspace_id, entity_id, x, y, width, height, pinned)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -314,6 +356,18 @@ pub fn save_canvas_positions(
         )?;
     }
 
+    let mut after_positions: Vec<CanvasPosition> = Vec::with_capacity(positions.len());
+    for pos in &positions {
+        let cur = tx.query_row(
+            "SELECT workspace_id, entity_id, x, y, width, height, pinned
+             FROM canvas_positions
+             WHERE workspace_id = ?1 AND entity_id = ?2",
+            params![workspace_id, pos.entity_id],
+            row_to_position,
+        )?;
+        after_positions.push(cur);
+    }
+
     let updated = fetch_workspace_conn(&tx, workspace_id)?.positions;
     record_change_set(
         &tx,
@@ -327,8 +381,15 @@ pub fn save_canvas_positions(
         &[ChangeEntry {
             entity_or_relation_id: workspace_id.to_string(),
             operation: "workspace.save_positions".to_string(),
-            before_json: None,
-            after_json: Some(serde_json::to_value(&positions)?),
+            before_json: Some(json!({
+                "workspace_id": workspace_id,
+                "positions": before_positions,
+                "target_entity_ids": positions.iter().map(|p| p.entity_id.as_str()).collect::<Vec<_>>(),
+            })),
+            after_json: Some(json!({
+                "workspace_id": workspace_id,
+                "positions": after_positions,
+            })),
         }],
     )?;
 

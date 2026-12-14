@@ -7,7 +7,15 @@ import { CommandPalette } from "./components/CommandPalette";
 import { VaultModal } from "./components/VaultModal";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { ProposalsModal } from "./components/ProposalsModal";
-import { dbRevision, getVaultStatus, isTauriRuntime, proposalList } from "./api/tauri";
+import {
+  dbRevision,
+  formatApiError,
+  getVaultStatus,
+  historyRedoLatest,
+  historyUndoLatest,
+  isTauriRuntime,
+  proposalList,
+} from "./api/tauri";
 import { useAppearanceStore } from "./state/appearanceStore";
 import { useUiStore } from "./state/uiStore";
 import { useViewFiltersStore } from "./state/viewFiltersStore";
@@ -20,7 +28,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
     tag === "INPUT" ||
     tag === "TEXTAREA" ||
     tag === "SELECT" ||
-    target.isContentEditable
+    target.isContentEditable ||
+    Boolean(target.closest(".cm-editor"))
   );
 }
 
@@ -46,6 +55,8 @@ export function App() {
   const setVaultInfo = useUiStore((s) => s.setVaultInfo);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
+  const toastMessage = useUiStore((s) => s.toastMessage);
+  const setToastMessage = useUiStore((s) => s.setToastMessage);
   const vaultInfo = useUiStore((s) => s.vaultInfo);
   const vaultPath = vaultInfo?.path ?? null;
 
@@ -121,6 +132,14 @@ export function App() {
   }, [vaultPath, setVaultInfo, setPendingProposalsCount, bumpDataVersion]);
 
   useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 2600);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage, setToastMessage]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         const state = useUiStore.getState();
@@ -144,18 +163,46 @@ export function App() {
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+      } else if (mod && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setQuickCaptureOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      } else if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleLeft();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+      } else if (mod && e.key === ".") {
         e.preventDefault();
         toggleRight();
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === "z") {
+        if (!useUiStore.getState().vaultInfo) return;
+        e.preventDefault();
+        void historyRedoLatest()
+          .then((cs) => {
+            bumpDataVersion();
+            setToastMessage(cs.summary);
+          })
+          .catch((err) => setToastMessage(formatApiError(err)));
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
+        if (!useUiStore.getState().vaultInfo) return;
+        e.preventDefault();
+        void historyUndoLatest()
+          .then((cs) => {
+            bumpDataVersion();
+            setToastMessage(cs.summary);
+          })
+          .catch((err) => setToastMessage(formatApiError(err)));
+      } else if (mod && e.key.toLowerCase() === "y") {
+        if (!useUiStore.getState().vaultInfo) return;
+        e.preventDefault();
+        void historyRedoLatest()
+          .then((cs) => {
+            bumpDataVersion();
+            setToastMessage(cs.summary);
+          })
+          .catch((err) => setToastMessage(formatApiError(err)));
       }
     };
 
@@ -169,6 +216,8 @@ export function App() {
     setSelectedEntityId,
     toggleLeft,
     toggleRight,
+    bumpDataVersion,
+    setToastMessage,
   ]);
 
   useEffect(() => {
@@ -236,6 +285,12 @@ export function App() {
       <QuickCaptureModal />
       <ProposalsModal />
       <VaultModal />
+
+      {toastMessage && (
+        <div className="app-toast" role="status" aria-live="polite">
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 }

@@ -338,6 +338,11 @@ pub fn workspace_remove_position(
 }
 
 #[tauri::command]
+pub fn workspace_delete(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
+    state.with_vault(|v| workspace::delete_workspace(v, &id, &Actor::user()))
+}
+
+#[tauri::command]
 pub fn demo_seed(state: State<'_, AppState>) -> Result<usize, ApiError> {
     state.with_vault(|v| workspace::seed_demo_data(v, &Actor::user()))
 }
@@ -474,6 +479,24 @@ pub fn history_undo(
     change_set_id: String,
 ) -> Result<ChangeSetRecord, ApiError> {
     state.with_vault(|v| history::undo_change_set(v, &change_set_id, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn history_undo_latest(state: State<'_, AppState>) -> Result<ChangeSetRecord, ApiError> {
+    state.with_vault(|v| history::undo_latest(v, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn history_redo(
+    state: State<'_, AppState>,
+    change_set_id: String,
+) -> Result<ChangeSetRecord, ApiError> {
+    state.with_vault(|v| history::redo_change_set(v, &change_set_id, &Actor::user()))
+}
+
+#[tauri::command]
+pub fn history_redo_latest(state: State<'_, AppState>) -> Result<ChangeSetRecord, ApiError> {
+    state.with_vault(|v| history::redo_latest(v, &Actor::user()))
 }
 
 #[tauri::command]
