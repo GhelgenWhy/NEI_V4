@@ -219,6 +219,15 @@
   min-height: 0;
 }
 
+.single-pane-shell,
+.single-pane-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 .split-pane {
   display: flex;
   flex-direction: column;
@@ -369,7 +378,7 @@
   align-items: flex-start;
   justify-content: center;
   padding-top: 12vh;
-  z-index: 50;
+  z-index: 200;
 }
 
 .command-palette {

@@ -676,7 +676,7 @@ describe("GraphWorkspace and Live Inspector", () => {
     expect(await screen.findByTestId("graph-node-task-closed")).toBeInTheDocument();
   });
 
-  it("defaults canvas to selection mode, switches to Ctrl-pan mode on Control key, and supports Delete batch trash", async () => {
+  it("defaults canvas to selection mode, switches to Space-pan mode without Ctrl conflict, and supports Delete batch trash", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -684,14 +684,19 @@ describe("GraphWorkspace and Live Inspector", () => {
 
     const canvasWrap = document.querySelector(".graph-canvas-wrap") as HTMLElement;
     expect(canvasWrap).toHaveAttribute("data-pan-mode", "false");
-    expect(screen.getByText("Select · Ctrl+Drag: Pan")).toBeInTheDocument();
+    expect(screen.getByText("Drag: Select · Space+Drag: Pan")).toBeInTheDocument();
 
-    // Holding Control activates pan mode, releasing restores selection mode
+    // Holding Control stays in selection mode so Ctrl+wheel zooms cleanly
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
-    expect(canvasWrap).toHaveAttribute("data-pan-mode", "true");
-    expect(screen.getByText("Panning (Ctrl)")).toBeInTheDocument();
-
+    expect(canvasWrap).toHaveAttribute("data-pan-mode", "false");
     fireEvent.keyUp(window, { key: "Control", ctrlKey: false });
+
+    // Holding Space activates pan mode, releasing restores selection mode
+    fireEvent.keyDown(window, { key: " " });
+    expect(canvasWrap).toHaveAttribute("data-pan-mode", "true");
+    expect(screen.getByText("Panning (Space)")).toBeInTheDocument();
+
+    fireEvent.keyUp(window, { key: " " });
     expect(canvasWrap).toHaveAttribute("data-pan-mode", "false");
 
     // Clicking a node and pressing Delete opens the batch confirmation bar and moves to Trash
@@ -705,5 +710,39 @@ describe("GraphWorkspace and Live Inspector", () => {
     await waitFor(() => {
       expect(mocked.entityTrash).toHaveBeenCalledWith("proj-1", 1);
     });
+  });
+
+  it("keeps graph boards intact across Split View open/close and creates entities via portal modal while split is open", async () => {
+    const user = userEvent.setup();
+    const createdProj: tauriApi.EntityWithDetails = {
+      ...sampleProject,
+      id: "proj-split-new",
+      title: "Split Created Project",
+      task_details: null,
+    };
+    mocked.entityCreate.mockResolvedValue(createdProj);
+
+    render(<App />);
+    expect(await screen.findByTestId("graph-node-proj-1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Toggle split view" }));
+    expect(screen.getByRole("region", { name: "Primary split pane" })).toBeInTheDocument();
+    expect(screen.getByTestId("graph-node-proj-1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "+ Entity" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create entity" });
+    await user.type(within(dialog).getByLabelText("Title"), "Split Created Project");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(mocked.entityCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Split Created Project" }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Close split pane" }));
+    expect(screen.queryByRole("region", { name: "Secondary split pane" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Select graph board")).toHaveValue("default-global");
+    expect(screen.getByTestId("graph-node-proj-1")).toBeInTheDocument();
   });
 });

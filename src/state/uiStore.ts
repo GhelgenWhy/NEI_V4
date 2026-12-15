@@ -119,15 +119,35 @@ export function clampSplitRatio(ratio: number): number {
   return Math.max(0.25, Math.min(0.75, Math.round(ratio * 1000) / 1000));
 }
 
-function readUrlBootParams(): { section?: NavSection; workspaceId?: string } {
+function readUrlBootParams(): {
+  section?: NavSection;
+  workspaceId?: string;
+  isBootWindow?: boolean;
+} {
   if (typeof window === "undefined") return {};
   try {
+    const winBoot = (
+      window as Window & {
+        __NEI_BOOT__?: { section?: string | null; workspaceId?: string | null };
+      }
+    ).__NEI_BOOT__;
+    if (winBoot && (winBoot.section || winBoot.workspaceId)) {
+      return {
+        section: isValidNavSection(winBoot.section) ? winBoot.section : undefined,
+        workspaceId:
+          winBoot.workspaceId && winBoot.workspaceId.trim()
+            ? winBoot.workspaceId.trim()
+            : undefined,
+        isBootWindow: true,
+      };
+    }
     const params = new URLSearchParams(window.location.search);
     const sec = params.get("section");
     const ws = params.get("workspace");
     return {
       section: isValidNavSection(sec) ? sec : undefined,
       workspaceId: ws && ws.trim() ? ws.trim() : undefined,
+      isBootWindow: Boolean(sec || ws),
     };
   } catch {
     return {};
@@ -273,7 +293,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   focusLabel: null,
   graphNavStack: [],
   pendingRestoreViewport: null,
-  splitOpen: initialPrefs.splitOpen ?? false,
+  splitOpen: urlBoot.isBootWindow ? false : (initialPrefs.splitOpen ?? false),
   splitRatio: clampSplitRatio(initialPrefs.splitRatio ?? 0.5),
   secondarySection: isValidNavSection(initialPrefs.secondarySection)
     ? initialPrefs.secondarySection

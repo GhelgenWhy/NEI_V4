@@ -99,7 +99,7 @@ export function MainWorkspace() {
   const setToastMessage = useUiStore((s) => s.setToastMessage);
 
   const current = NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0];
-  const splitShellRef = useRef<HTMLDivElement>(null);
+  const splitShellRef = useRef<HTMLElement>(null);
   const draggingSplitRef = useRef(false);
 
   useEffect(() => {
@@ -133,128 +133,126 @@ export function MainWorkspace() {
     }
   };
 
-  if (!splitOpen) {
-    if (activeSection === "graph" && vaultInfo) {
-      return (
-        <main
-          className="main-workspace"
-          style={{ padding: 0, overflow: "hidden" }}
-          aria-label="Graph workspace"
-        >
-          <GraphWorkspace paneRole="primary" />
-        </main>
-      );
-    }
-
-    return (
-      <main className="main-workspace" aria-label={`${current.label} workspace`}>
-        <WorkspacePaneContent section={activeSection} paneRole="primary" />
-      </main>
-    );
-  }
+  const isSingleGraph = !splitOpen && activeSection === "graph" && Boolean(vaultInfo);
+  const mainAriaLabel = splitOpen
+    ? "Split workspace"
+    : isSingleGraph
+      ? "Graph workspace"
+      : `${current.label} workspace`;
 
   return (
     <main
       ref={splitShellRef}
-      className="main-workspace main-workspace-split"
-      aria-label="Split workspace"
+      className={splitOpen ? "main-workspace main-workspace-split" : "main-workspace"}
+      style={isSingleGraph ? { padding: 0, overflow: "hidden" } : undefined}
+      aria-label={mainAriaLabel}
     >
       <section
-        className="split-pane"
-        style={{ flex: `0 0 ${Math.round(splitRatio * 1000) / 10}%` }}
-        aria-label="Primary split pane"
+        className={splitOpen ? "split-pane" : "single-pane-shell"}
+        style={splitOpen ? { flex: `0 0 ${Math.round(splitRatio * 1000) / 10}%` } : undefined}
+        aria-label={splitOpen ? "Primary split pane" : undefined}
       >
-        <div className="split-pane-header">
-          <select
-            className="graph-select"
-            aria-label="Primary pane view"
-            value={activeSection}
-            onChange={(e) => setActiveSection(e.target.value as NavSection)}
-          >
-            {NAV_ITEMS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <div className="graph-toolbar-group">
-            <button
-              type="button"
-              className="graph-filter-mini-btn"
-              aria-label="Open primary pane in new window"
-              onClick={() => void handlePopOut(activeSection, activeWorkspaceId)}
+        {splitOpen ? (
+          <div className="split-pane-header">
+            <select
+              className="graph-select"
+              aria-label="Primary pane view"
+              value={activeSection}
+              onChange={(e) => setActiveSection(e.target.value as NavSection)}
             >
-              Pop out
-            </button>
+              {NAV_ITEMS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <div className="graph-toolbar-group">
+              <button
+                type="button"
+                className="graph-filter-mini-btn"
+                aria-label="Open primary pane in new window"
+                onClick={() => void handlePopOut(activeSection, activeWorkspaceId)}
+              >
+                Pop out
+              </button>
+            </div>
           </div>
-        </div>
+        ) : null}
         <div
-          className={`split-pane-body${activeSection === "graph" && vaultInfo ? " is-graph" : ""}`}
+          className={
+            splitOpen
+              ? `split-pane-body${activeSection === "graph" && vaultInfo ? " is-graph" : ""}`
+              : "single-pane-body"
+          }
         >
           <WorkspacePaneContent section={activeSection} paneRole="primary" />
         </div>
       </section>
 
-      <button
-        type="button"
-        className="split-resize-handle"
-        aria-label="Resize split panes"
-        onPointerDown={() => {
-          draggingSplitRef.current = true;
-        }}
-      />
+      {splitOpen && (
+        <>
+          <button
+            type="button"
+            className="split-resize-handle"
+            aria-label="Resize split panes"
+            onPointerDown={() => {
+              draggingSplitRef.current = true;
+            }}
+          />
 
-      <section
-        className="split-pane"
-        style={{ flex: 1 }}
-        aria-label="Secondary split pane"
-      >
-        <div className="split-pane-header">
-          <select
-            className="graph-select"
-            aria-label="Secondary pane view"
-            value={secondarySection}
-            onChange={(e) => setSecondarySection(e.target.value as NavSection)}
+          <section
+            className="split-pane"
+            style={{ flex: 1 }}
+            aria-label="Secondary split pane"
           >
-            {NAV_ITEMS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <div className="graph-toolbar-group">
-            <button
-              type="button"
-              className="graph-filter-mini-btn"
-              onClick={swapSplitPanes}
-              title="Swap left and right panes"
+            <div className="split-pane-header">
+              <select
+                className="graph-select"
+                aria-label="Secondary pane view"
+                value={secondarySection}
+                onChange={(e) => setSecondarySection(e.target.value as NavSection)}
+              >
+                {NAV_ITEMS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <div className="graph-toolbar-group">
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  onClick={swapSplitPanes}
+                  title="Swap left and right panes"
+                >
+                  Swap
+                </button>
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  aria-label="Open secondary pane in new window"
+                  onClick={() => void handlePopOut(secondarySection, secondaryWorkspaceId)}
+                >
+                  Pop out
+                </button>
+                <button
+                  type="button"
+                  className="graph-filter-mini-btn"
+                  aria-label="Close split pane"
+                  onClick={() => setSplitOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div
+              className={`split-pane-body${secondarySection === "graph" && vaultInfo ? " is-graph" : ""}`}
             >
-              Swap
-            </button>
-            <button
-              type="button"
-              className="graph-filter-mini-btn"
-              aria-label="Open secondary pane in new window"
-              onClick={() => void handlePopOut(secondarySection, secondaryWorkspaceId)}
-            >
-              Pop out
-            </button>
-            <button
-              type="button"
-              className="graph-filter-mini-btn"
-              aria-label="Close split pane"
-              onClick={() => setSplitOpen(false)}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-        <div
-          className={`split-pane-body${secondarySection === "graph" && vaultInfo ? " is-graph" : ""}`}
-        >
-          <WorkspacePaneContent section={secondarySection} paneRole="secondary" />
-        </div>
-      </section>
+              <WorkspacePaneContent section={secondarySection} paneRole="secondary" />
+            </div>
+          </section>
+        </>
+      )}
     </main>
   );
 }

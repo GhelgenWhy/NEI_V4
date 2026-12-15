@@ -38,7 +38,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 12
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -74,6 +74,9 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: fedora:41
+    env:
+      RUSTUP_HOME: /root/.rustup
+      CARGO_HOME: /root/.cargo
     steps:
       - uses: actions/checkout@v4
 
@@ -99,9 +102,9 @@ jobs:
             tar \
             gzip \
             findutils
-          npm install -g pnpm@9
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          npm install -g pnpm@12
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | HOME=/root sh -s -- -y --profile minimal --no-modify-path
+          echo "/root/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -140,7 +143,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 12
 
       - uses: dtolnay/rust-toolchain@stable
 

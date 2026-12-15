@@ -7,15 +7,30 @@ import {
   ViewPlugin,
   type ViewUpdate,
   WidgetType,
+  drawSelection,
   keymap,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 
+const cursorTheme = EditorView.theme({
+  ".cm-content": {
+    caretColor: "var(--text-primary)",
+  },
+  ".cm-cursor, .cm-dropCursor": {
+    borderLeft: "2px solid var(--text-primary)",
+  },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
+    {
+      backgroundColor: "color-mix(in srgb, var(--accent) 32%, transparent)",
+    },
+});
+
 export interface LiveMarkdownEditorHandle {
   insertSyntax: (prefix: string, suffix?: string, placeholder?: string) => void;
   toggleLineTask: () => void;
   focus: () => void;
+  focusAtEnd: () => void;
 }
 
 interface LiveMarkdownEditorProps {
@@ -185,15 +200,11 @@ function buildLiveDecorations(view: EditorView): DecorationSet {
           const restOffset = text.length - taskMatch[5].length;
 
           ranges.push(Decoration.line({ class: "lmd-task-line" }).range(line.from));
-          if (!selectionOverlapsRange(view, tokenFrom, tokenTo)) {
-            ranges.push(
-              Decoration.replace({
-                widget: new CheckboxWidget(checked, bracketCharFrom, bracketCharTo),
-              }).range(tokenFrom, tokenTo),
-            );
-          } else {
-            ranges.push(Decoration.mark({ class: "lmd-syntax" }).range(tokenFrom, tokenTo));
-          }
+          ranges.push(
+            Decoration.replace({
+              widget: new CheckboxWidget(checked, bracketCharFrom, bracketCharTo),
+            }).range(tokenFrom, tokenTo),
+          );
           if (checked && restOffset < text.length) {
             ranges.push(
               Decoration.mark({ class: "lmd-task-done" }).range(
@@ -422,6 +433,13 @@ export function LiveMarkdownEditor({
         focus: () => {
           viewRef.current?.focus();
         },
+        focusAtEnd: () => {
+          const view = viewRef.current;
+          if (!view) return;
+          const end = view.state.doc.length;
+          view.dispatch({ selection: { anchor: end } });
+          view.focus();
+        },
       };
     }
     return () => {
@@ -438,6 +456,8 @@ export function LiveMarkdownEditor({
       doc: valueRef.current,
       extensions: [
         history(),
+        drawSelection(),
+        cursorTheme,
         keymap.of([
           {
             key: "Mod-s",

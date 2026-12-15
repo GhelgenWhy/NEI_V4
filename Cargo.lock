@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "nei-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "clap",
@@ -2125,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "nei-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "nei-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "nei-core",

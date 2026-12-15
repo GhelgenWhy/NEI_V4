@@ -318,6 +318,20 @@
   min-height: 260px;
 }
 
+.md-codemirror-host .cm-content {
+  caret-color: var(--text-primary);
+}
+
+.md-codemirror-host .cm-cursor,
+.md-codemirror-host .cm-dropCursor {
+  border-left: 2px solid var(--text-primary) !important;
+}
+
+.md-codemirror-host .cm-selectionBackground,
+.md-codemirror-host .cm-editor.cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 32%, transparent) !important;
+}
+
 .md-wikilink {
   padding: 0 3px;
   background: var(--bg-active);

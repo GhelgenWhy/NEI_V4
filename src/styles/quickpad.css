@@ -48,8 +48,11 @@
 }
 
 .quickpad-search {
+  flex: 0 0 auto;
   width: 100%;
-  height: 28px;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
   font-size: var(--text-xs);
 }
 
@@ -192,7 +195,18 @@
 }
 
 .lmd-editor-host .cm-content {
-  padding: 4px 2px;
+  padding: 6px 4px;
+  caret-color: var(--text-primary);
+}
+
+.lmd-editor-host .cm-cursor,
+.lmd-editor-host .cm-dropCursor {
+  border-left: 2px solid var(--text-primary) !important;
+}
+
+.lmd-editor-host .cm-selectionBackground,
+.lmd-editor-host .cm-editor.cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 32%, transparent) !important;
 }
 
 .lmd-checkbox {

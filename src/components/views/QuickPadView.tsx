@@ -217,10 +217,13 @@ export function QuickPadView() {
         markdown: "- [ ] ",
       });
       setPads((prev) => [created, ...prev]);
-      loadedPadIdRef.current = null;
+      loadedPadIdRef.current = created.id;
+      setTitleDraft(created.title);
+      setMarkdownDraft("- [ ] ");
+      setDocRecord({ entity_id: created.id, markdown: "- [ ] ", revision: 1 });
       setActivePadId(created.id);
       bumpDataVersion();
-      window.setTimeout(() => editorRef.current?.focus(), 60);
+      window.setTimeout(() => editorRef.current?.focusAtEnd(), 60);
     } catch (err) {
       setErrorMsg(formatApiError(err));
     } finally {

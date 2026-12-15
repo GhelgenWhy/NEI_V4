@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { EditorState } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, drawSelection, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { marked } from "marked";
@@ -106,6 +106,11 @@ export function MarkdownEditor({
       doc: value,
       extensions: [
         history(),
+        drawSelection(),
+        EditorView.theme({
+          ".cm-content": { caretColor: "var(--text-primary)" },
+          ".cm-cursor, .cm-dropCursor": { borderLeft: "2px solid var(--text-primary)" },
+        }),
         keymap.of([
           {
             key: "Mod-s",

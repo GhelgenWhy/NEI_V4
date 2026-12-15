@@ -608,3 +608,9 @@
 .graph-canvas-wrap[data-pan-mode="false"] .react-flow__pane {
   cursor: crosshair;
 }
+
+.react-flow__selection {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+}

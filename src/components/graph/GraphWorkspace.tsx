@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Background,
   ConnectionMode,
@@ -315,12 +316,16 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   const [layoutRedoStack, setLayoutRedoStack] = useState<PositionedPoint[][]>([]);
   const [confirmDeleteBoard, setConfirmDeleteBoard] = useState(false);
 
-  const [ctrlPanHeld, setCtrlPanHeld] = useState(false);
-  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [spacePanHeld, setSpacePanHeld] = useState(false);
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
   const [confirmBatchPermDelete, setConfirmBatchPermDelete] = useState(false);
+  const selectedNodeIds = useMemo(
+    () => nodes.filter((n) => Boolean(n.selected)).map((n) => n.id),
+    [nodes],
+  );
   const selectedNodeIdsRef = useRef<string[]>([]);
   selectedNodeIdsRef.current = selectedNodeIds;
+  const prevSelectionCountRef = useRef(0);
   const workspaceElRef = useRef<HTMLDivElement>(null);
 
   // Modals inside GraphWorkspace
@@ -486,12 +491,9 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") {
-        setCtrlPanHeld(true);
-        return;
-      }
       if (e.key === " " && !isEditableEventTarget(e.target)) {
-        setCtrlPanHeld(true);
+        e.preventDefault();
+        setSpacePanHeld(true);
         return;
       }
       if ((e.key === "Delete" || e.key === "Backspace") && !isEditableEventTarget(e.target)) {
@@ -515,13 +517,13 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta" || e.key === " ") {
-        setCtrlPanHeld(e.ctrlKey || e.metaKey);
+      if (e.key === " ") {
+        setSpacePanHeld(false);
       }
     };
-    const resetPan = () => setCtrlPanHeld(false);
+    const resetPan = () => setSpacePanHeld(false);
     const onVisibility = () => {
-      if (document.hidden) setCtrlPanHeld(false);
+      if (document.hidden) setSpacePanHeld(false);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -763,11 +765,10 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       }
     }
 
-    const selectedIdSet = new Set(selectedNodeIds);
     const enrichedNodes: NeiFlowNode[] = filteredVisibleNodes.map((n) => {
       const directChildren = containsChildren.get(n.id) ?? [];
       const isSelected =
-        selectedNodeIds.length > 0 ? selectedIdSet.has(n.id) : n.id === selectedEntityId;
+        Boolean(n.selected) || (selectedNodeIds.length === 0 && n.id === selectedEntityId);
       const isNeighbor =
         hasSelectionHighlight && !isSelected && highlightedNeighbors.has(n.id);
       const isDimmed =
@@ -1207,7 +1208,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   };
 
   const clearSelection = useCallback(() => {
-    setSelectedNodeIds([]);
+    prevSelectionCountRef.current = 0;
     setPendingDeleteIds(null);
     setConfirmBatchPermDelete(false);
     setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
@@ -1217,16 +1218,12 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   const handleSelectionChange = useCallback(
     (params: OnSelectionChangeParams<NeiFlowNode, Edge>) => {
       const ids = params.nodes.map((n) => n.id);
-      const prev = selectedNodeIdsRef.current;
-      const same =
-        ids.length === prev.length && ids.every((id, idx) => id === prev[idx]);
-      if (!same) {
-        setSelectedNodeIds(ids);
-        if (ids.length === 1) {
-          setSelectedEntityId(ids[0]);
-        } else if (ids.length === 0 && prev.length > 0) {
-          setSelectedEntityId(null);
-        }
+      const prevCount = prevSelectionCountRef.current;
+      prevSelectionCountRef.current = ids.length;
+      if (ids.length === 1) {
+        setSelectedEntityId(ids[0]);
+      } else if (ids.length === 0 && prevCount > 0) {
+        setSelectedEntityId(null);
       }
     },
     [setSelectedEntityId],
@@ -1628,10 +1625,10 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
             </button>
           )}
           <span
-            className={`graph-pan-hint${ctrlPanHeld ? " is-pan-active" : ""}`}
-            title="Left-click drag selects nodes; hold Ctrl (or middle/right click) to pan the board"
+            className={`graph-pan-hint${spacePanHeld ? " is-pan-active" : ""}`}
+            title="Left-click drag selects nodes; hold Space (or middle/right click) to pan the board; Ctrl+wheel zooms"
           >
-            {ctrlPanHeld ? "Panning (Ctrl)" : "Select · Ctrl+Drag: Pan"}
+            {spacePanHeld ? "Panning (Space)" : "Drag: Select · Space+Drag: Pan"}
           </span>
         </div>
       </div>
@@ -1916,7 +1913,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         ref={canvasWrapRef}
         className="graph-canvas-wrap"
         data-zoom-tier="medium"
-        data-pan-mode={ctrlPanHeld ? "true" : "false"}
+        data-pan-mode={spacePanHeld ? "true" : "false"}
       >
         <ReactFlow
           nodes={visibleNodes}
@@ -1932,7 +1929,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
             pushFocusGraph(node.id, node.data.entity.title, rf.getViewport());
           }}
           onPaneClick={() => {
-            setSelectedNodeIds([]);
+            prevSelectionCountRef.current = 0;
             setPendingDeleteIds(null);
             setConfirmBatchPermDelete(false);
             setSelectedEntityId(null);
@@ -1941,10 +1938,11 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
           onNodeDragStop={handleNodeDragStop}
           onMoveEnd={handleMoveEnd}
           onConnect={handleConnect}
-          selectionOnDrag={!ctrlPanHeld}
-          panOnDrag={ctrlPanHeld ? [0, 1, 2] : [1, 2]}
+          selectionOnDrag={!spacePanHeld}
+          panOnDrag={spacePanHeld ? [0, 1, 2] : [1, 2]}
           selectionMode={SelectionMode.Partial}
           multiSelectionKeyCode="Shift"
+          zoomActivationKeyCode="Control"
           panActivationKeyCode={null}
           deleteKeyCode={null}
           fitView={visibleNodes.length > 0 && !activeWorkspace?.viewport_json}
@@ -2001,275 +1999,283 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         )}
       </div>
 
-      {createModalOpen && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={() => setCreateModalOpen(false)}
-        >
+      {createModalOpen &&
+        createPortal(
           <div
-            className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Create entity"
-            onClick={(e) => e.stopPropagation()}
+            className="modal-backdrop"
+            role="presentation"
+            onClick={() => setCreateModalOpen(false)}
           >
-            <div className="modal-header">
-              <h2 className="modal-title">Create Entity</h2>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setCreateModalOpen(false)}
-              >
-                Esc
-              </button>
-            </div>
-            <form className="modal-body" onSubmit={handleCreateEntity}>
-              <label className="field-label" htmlFor="new-entity-type">
-                Type
-              </label>
-              <select
-                id="new-entity-type"
-                className="inspector-select"
-                value={newEntityType}
-                onChange={(e) => setNewEntityType(e.target.value as EntityType)}
-              >
-                {ALL_ENTITY_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-
-              <label className="field-label" htmlFor="new-entity-title">
-                Title
-              </label>
-              <input
-                id="new-entity-title"
-                type="text"
-                className="text-input"
-                value={newEntityTitle}
-                onChange={(e) => setNewEntityTitle(e.target.value)}
-                placeholder="Entity title..."
-                autoFocus
-              />
-
-              <label className="field-label" htmlFor="new-entity-desc">
-                Description (optional)
-              </label>
-              <input
-                id="new-entity-desc"
-                type="text"
-                className="text-input"
-                value={newEntityDesc}
-                onChange={(e) => setNewEntityDesc(e.target.value)}
-                placeholder="Short summary..."
-              />
-
-              <label className="field-label" htmlFor="new-entity-content">
-                Content (optional, Markdown)
-              </label>
-              <textarea
-                id="new-entity-content"
-                className="inspector-textarea"
-                style={{ minHeight: 72 }}
-                value={newEntityMarkdown}
-                onChange={(e) => setNewEntityMarkdown(e.target.value)}
-                placeholder="Full text, notes, or log details..."
-              />
-
-              {(selectedEntityId || focusRootId) && (
-                <label className="graph-filter-chip">
-                  <input
-                    type="checkbox"
-                    checked={linkToSelected}
-                    onChange={(e) => setLinkToSelected(e.target.checked)}
-                  />
-                  <span>
-                    Link with &apos;contains&apos; from{" "}
-                    {selectedNode?.data.entity.title ?? focusLabel ?? "current focus"}
-                  </span>
-                </label>
-              )}
-
-              <div className="modal-actions">
+            <div
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Create entity"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h2 className="modal-title">Create Entity</h2>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="icon-button"
                   onClick={() => setCreateModalOpen(false)}
                 >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={busy}>
-                  Create
+                  Esc
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <form className="modal-body" onSubmit={handleCreateEntity}>
+                <label className="field-label" htmlFor={`new-entity-type${idSuffix}`}>
+                  Type
+                </label>
+                <select
+                  id={`new-entity-type${idSuffix}`}
+                  className="inspector-select"
+                  value={newEntityType}
+                  onChange={(e) => setNewEntityType(e.target.value as EntityType)}
+                >
+                  {ALL_ENTITY_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
 
-      {boardModalOpen && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={() => setBoardModalOpen(false)}
-        >
-          <div
-            className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Create manual board"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h2 className="modal-title">New Manual Board</h2>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setBoardModalOpen(false)}
-              >
-                Esc
-              </button>
+                <label className="field-label" htmlFor={`new-entity-title${idSuffix}`}>
+                  Title
+                </label>
+                <input
+                  id={`new-entity-title${idSuffix}`}
+                  type="text"
+                  className="text-input"
+                  value={newEntityTitle}
+                  onChange={(e) => setNewEntityTitle(e.target.value)}
+                  placeholder="Entity title..."
+                  autoFocus
+                />
+
+                <label className="field-label" htmlFor={`new-entity-desc${idSuffix}`}>
+                  Description (optional)
+                </label>
+                <input
+                  id={`new-entity-desc${idSuffix}`}
+                  type="text"
+                  className="text-input"
+                  value={newEntityDesc}
+                  onChange={(e) => setNewEntityDesc(e.target.value)}
+                  placeholder="Short summary..."
+                />
+
+                <label className="field-label" htmlFor={`new-entity-content${idSuffix}`}>
+                  Content (optional, Markdown)
+                </label>
+                <textarea
+                  id={`new-entity-content${idSuffix}`}
+                  className="inspector-textarea"
+                  style={{ minHeight: 72 }}
+                  value={newEntityMarkdown}
+                  onChange={(e) => setNewEntityMarkdown(e.target.value)}
+                  placeholder="Full text, notes, or log details..."
+                />
+
+                {(selectedEntityId || focusRootId) && (
+                  <label className="graph-filter-chip">
+                    <input
+                      type="checkbox"
+                      checked={linkToSelected}
+                      onChange={(e) => setLinkToSelected(e.target.checked)}
+                    />
+                    <span>
+                      Link with &apos;contains&apos; from{" "}
+                      {selectedNode?.data.entity.title ?? focusLabel ?? "current focus"}
+                    </span>
+                  </label>
+                )}
+
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setCreateModalOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={busy}>
+                    Create
+                  </button>
+                </div>
+              </form>
             </div>
-            <form className="modal-body" onSubmit={handleCreateBoard}>
-              <label className="field-label" htmlFor="new-board-name">
-                Board name
-              </label>
-              <input
-                id="new-board-name"
-                type="text"
-                className="text-input"
-                value={newBoardName}
-                onChange={(e) => setNewBoardName(e.target.value)}
-                placeholder="e.g. Q1 Focus Board"
-                autoFocus
-              />
-              <div className="modal-actions">
+          </div>,
+          document.body,
+        )}
+
+      {boardModalOpen &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="presentation"
+            onClick={() => setBoardModalOpen(false)}
+          >
+            <div
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Create manual board"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h2 className="modal-title">New Manual Board</h2>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="icon-button"
                   onClick={() => setBoardModalOpen(false)}
                 >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={busy}>
-                  Create Board
+                  Esc
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {addExistingOpen && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={() => setAddExistingOpen(false)}
-        >
-          <div
-            className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Place existing entity on board"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h2 className="modal-title">Place Existing Entity</h2>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setAddExistingOpen(false)}
-              >
-                Esc
-              </button>
+              <form className="modal-body" onSubmit={handleCreateBoard}>
+                <label className="field-label" htmlFor={`new-board-name${idSuffix}`}>
+                  Board name
+                </label>
+                <input
+                  id={`new-board-name${idSuffix}`}
+                  type="text"
+                  className="text-input"
+                  value={newBoardName}
+                  onChange={(e) => setNewBoardName(e.target.value)}
+                  placeholder="e.g. Q1 Focus Board"
+                  autoFocus
+                />
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setBoardModalOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={busy}>
+                    Create Board
+                  </button>
+                </div>
+              </form>
             </div>
-            <form className="modal-body" onSubmit={handleAddExistingToBoard}>
-              <label className="field-label" htmlFor="existing-entity-select">
-                Entity
-              </label>
-              <select
-                id="existing-entity-select"
-                className="inspector-select"
-                value={selectedExistingId}
-                onChange={(e) => setSelectedExistingId(e.target.value)}
-              >
-                {existingEntities.map((ent) => (
-                  <option key={ent.id} value={ent.id}>
-                    [{ent.type}] {ent.title}
-                  </option>
-                ))}
-              </select>
-              <div className="modal-actions">
+          </div>,
+          document.body,
+        )}
+
+      {addExistingOpen &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="presentation"
+            onClick={() => setAddExistingOpen(false)}
+          >
+            <div
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Place existing entity on board"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h2 className="modal-title">Place Existing Entity</h2>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="icon-button"
                   onClick={() => setAddExistingOpen(false)}
                 >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary">
-                  Place on Board
+                  Esc
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <form className="modal-body" onSubmit={handleAddExistingToBoard}>
+                <label className="field-label" htmlFor={`existing-entity-select${idSuffix}`}>
+                  Entity
+                </label>
+                <select
+                  id={`existing-entity-select${idSuffix}`}
+                  className="inspector-select"
+                  value={selectedExistingId}
+                  onChange={(e) => setSelectedExistingId(e.target.value)}
+                >
+                  {existingEntities.map((ent) => (
+                    <option key={ent.id} value={ent.id}>
+                      [{ent.type}] {ent.title}
+                    </option>
+                  ))}
+                </select>
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setAddExistingOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary">
+                    Place on Board
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
 
-      {pendingConnect && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={() => setPendingConnect(null)}
-        >
+      {pendingConnect &&
+        createPortal(
           <div
-            className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Choose relation type"
-            onClick={(e) => e.stopPropagation()}
+            className="modal-backdrop"
+            role="presentation"
+            onClick={() => setPendingConnect(null)}
           >
-            <div className="modal-header">
-              <h2 className="modal-title">Create Relation</h2>
-            </div>
-            <div className="modal-body">
-              <label className="field-label" htmlFor="connect-rel-type">
-                Relation type
-              </label>
-              <select
-                id="connect-rel-type"
-                className="inspector-select"
-                value={connectRelType}
-                onChange={(e) => setConnectRelType(e.target.value as RelationType)}
-              >
-                {ALL_RELATION_TYPES.map((rt) => (
-                  <option key={rt} value={rt}>
-                    {rt}
-                  </option>
-                ))}
-              </select>
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setPendingConnect(null)}
+            <div
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Choose relation type"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h2 className="modal-title">Create Relation</h2>
+              </div>
+              <div className="modal-body">
+                <label className="field-label" htmlFor={`connect-rel-type${idSuffix}`}>
+                  Relation type
+                </label>
+                <select
+                  id={`connect-rel-type${idSuffix}`}
+                  className="inspector-select"
+                  value={connectRelType}
+                  onChange={(e) => setConnectRelType(e.target.value as RelationType)}
                 >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={submitConnect}
-                >
-                  Connect
-                </button>
+                  {ALL_RELATION_TYPES.map((rt) => (
+                    <option key={rt} value={rt}>
+                      {rt}
+                    </option>
+                  ))}
+                </select>
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setPendingConnect(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={submitConnect}
+                  >
+                    Connect
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
