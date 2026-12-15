@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { useAppearanceStore } from "../../state/appearanceStore";
@@ -674,5 +674,36 @@ describe("GraphWorkspace and Live Inspector", () => {
 
     expect(await screen.findByTestId("graph-node-proj-closed")).toBeInTheDocument();
     expect(await screen.findByTestId("graph-node-task-closed")).toBeInTheDocument();
+  });
+
+  it("defaults canvas to selection mode, switches to Ctrl-pan mode on Control key, and supports Delete batch trash", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByTestId("graph-node-proj-1")).toBeInTheDocument();
+
+    const canvasWrap = document.querySelector(".graph-canvas-wrap") as HTMLElement;
+    expect(canvasWrap).toHaveAttribute("data-pan-mode", "false");
+    expect(screen.getByText("Select · Ctrl+Drag: Pan")).toBeInTheDocument();
+
+    // Holding Control activates pan mode, releasing restores selection mode
+    fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
+    expect(canvasWrap).toHaveAttribute("data-pan-mode", "true");
+    expect(screen.getByText("Panning (Ctrl)")).toBeInTheDocument();
+
+    fireEvent.keyUp(window, { key: "Control", ctrlKey: false });
+    expect(canvasWrap).toHaveAttribute("data-pan-mode", "false");
+
+    // Clicking a node and pressing Delete opens the batch confirmation bar and moves to Trash
+    fireEvent.click(screen.getByTestId("graph-node-proj-1"));
+    fireEvent.keyDown(window, { key: "Delete" });
+
+    const selBar = await screen.findByRole("region", { name: "Selected nodes actions" });
+    expect(selBar).toHaveTextContent("Remove 1 selected?");
+
+    await user.click(within(selBar).getByRole("button", { name: "Trash" }));
+    await waitFor(() => {
+      expect(mocked.entityTrash).toHaveBeenCalledWith("proj-1", 1);
+    });
   });
 });

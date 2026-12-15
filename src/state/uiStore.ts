@@ -11,6 +11,7 @@ export interface GraphNavEntry {
 
 export type NavSection =
   | "today"
+  | "quick"
   | "graph"
   | "projects"
   | "inbox"
@@ -33,6 +34,11 @@ export const NAV_ITEMS: NavItemDef[] = [
     id: "today",
     label: "Tasks",
     description: "Actionable tasks by readiness, focus, deadlines, waiting, and blockers.",
+  },
+  {
+    id: "quick",
+    label: "Quick",
+    description: "Freeform live-rendered Markdown scratchpads and instant checkbox tasks.",
   },
   {
     id: "graph",
@@ -85,6 +91,47 @@ interface StoredPrefs {
   rightOpen?: boolean;
   rightWidth?: number;
   activeWorkspaceId?: string;
+  splitOpen?: boolean;
+  splitRatio?: number;
+  secondarySection?: NavSection;
+  secondaryWorkspaceId?: string;
+}
+
+const VALID_NAV_SECTIONS: NavSection[] = [
+  "today",
+  "quick",
+  "graph",
+  "projects",
+  "inbox",
+  "timeline",
+  "knowledge",
+  "skills",
+  "archive",
+  "appearance",
+];
+
+function isValidNavSection(value: unknown): value is NavSection {
+  return typeof value === "string" && VALID_NAV_SECTIONS.includes(value as NavSection);
+}
+
+export function clampSplitRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return 0.5;
+  return Math.max(0.25, Math.min(0.75, Math.round(ratio * 1000) / 1000));
+}
+
+function readUrlBootParams(): { section?: NavSection; workspaceId?: string } {
+  if (typeof window === "undefined") return {};
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const sec = params.get("section");
+    const ws = params.get("workspace");
+    return {
+      section: isValidNavSection(sec) ? sec : undefined,
+      workspaceId: ws && ws.trim() ? ws.trim() : undefined,
+    };
+  } catch {
+    return {};
+  }
 }
 
 function readStoredPrefs(): StoredPrefs {
@@ -133,6 +180,14 @@ interface UiState {
   focusLabel: string | null;
   graphNavStack: GraphNavEntry[];
   pendingRestoreViewport: ViewportJson | null;
+  splitOpen: boolean;
+  splitRatio: number;
+  secondarySection: NavSection;
+  secondaryWorkspaceId: string;
+  secondaryFocusRootId: string | null;
+  secondaryFocusLabel: string | null;
+  secondaryGraphNavStack: GraphNavEntry[];
+  secondaryPendingRestoreViewport: ViewportJson | null;
   dataVersion: number;
   toastMessage: string | null;
   setActiveSection: (section: NavSection) => void;
@@ -143,6 +198,21 @@ interface UiState {
   setRightOpen: (open: boolean) => void;
   setLeftWidth: (width: number) => void;
   setRightWidth: (width: number) => void;
+  toggleSplit: () => void;
+  setSplitOpen: (open: boolean) => void;
+  setSplitRatio: (ratio: number) => void;
+  setSecondarySection: (section: NavSection) => void;
+  setSecondaryWorkspaceId: (id: string) => void;
+  pushSecondaryFocusGraph: (
+    rootId: string,
+    label: string,
+    currentViewport: ViewportJson,
+  ) => void;
+  popSecondaryGraphNav: () => void;
+  jumpToSecondaryGraphNavIndex: (index: number) => void;
+  exitSecondaryFocusGraph: () => void;
+  clearSecondaryPendingRestoreViewport: () => void;
+  swapSplitPanes: () => void;
   setToastMessage: (msg: string | null) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setQuickCaptureOpen: (open: boolean) => void;
@@ -166,9 +236,25 @@ interface UiState {
 }
 
 const initialPrefs = typeof window !== "undefined" ? readStoredPrefs() : {};
+const urlBoot = readUrlBootParams();
+
+function persistPrefsFromState(s: UiState) {
+  writeStoredPrefs({
+    theme: s.theme,
+    leftOpen: s.leftOpen,
+    leftWidth: s.leftWidth,
+    rightOpen: s.rightOpen,
+    rightWidth: s.rightWidth,
+    activeWorkspaceId: s.activeWorkspaceId,
+    splitOpen: s.splitOpen,
+    splitRatio: s.splitRatio,
+    secondarySection: s.secondarySection,
+    secondaryWorkspaceId: s.secondaryWorkspaceId,
+  });
+}
 
 export const useUiStore = create<UiState>((set, get) => ({
-  activeSection: "today",
+  activeSection: urlBoot.section ?? "today",
   theme: initialPrefs.theme === "light" ? "light" : "dark",
   leftOpen: initialPrefs.leftOpen ?? true,
   leftWidth: clampLeftWidth(initialPrefs.leftWidth ?? 220),
@@ -182,11 +268,21 @@ export const useUiStore = create<UiState>((set, get) => ({
   vaultInfo: null,
   vaultError: null,
   selectedEntityId: null,
-  activeWorkspaceId: initialPrefs.activeWorkspaceId || "default-global",
+  activeWorkspaceId: urlBoot.workspaceId ?? (initialPrefs.activeWorkspaceId || "default-global"),
   focusRootId: null,
   focusLabel: null,
   graphNavStack: [],
   pendingRestoreViewport: null,
+  splitOpen: initialPrefs.splitOpen ?? false,
+  splitRatio: clampSplitRatio(initialPrefs.splitRatio ?? 0.5),
+  secondarySection: isValidNavSection(initialPrefs.secondarySection)
+    ? initialPrefs.secondarySection
+    : "quick",
+  secondaryWorkspaceId: initialPrefs.secondaryWorkspaceId || "default-global",
+  secondaryFocusRootId: null,
+  secondaryFocusLabel: null,
+  secondaryGraphNavStack: [],
+  secondaryPendingRestoreViewport: null,
   dataVersion: 0,
   toastMessage: null,
 
@@ -196,100 +292,168 @@ export const useUiStore = create<UiState>((set, get) => ({
     const next: ThemeMode = get().theme === "dark" ? "light" : "dark";
     set({ theme: next });
     useAppearanceStore.getState().syncColorScheme(next);
-    const s = get();
-    writeStoredPrefs({
-      theme: next,
-      leftOpen: s.leftOpen,
-      leftWidth: s.leftWidth,
-      rightOpen: s.rightOpen,
-      rightWidth: s.rightWidth,
-      activeWorkspaceId: s.activeWorkspaceId,
-    });
+    persistPrefsFromState(get());
   },
 
   setTheme: (theme) => {
     set({ theme });
     useAppearanceStore.getState().syncColorScheme(theme);
-    const s = get();
-    writeStoredPrefs({
-      theme,
-      leftOpen: s.leftOpen,
-      leftWidth: s.leftWidth,
-      rightOpen: s.rightOpen,
-      rightWidth: s.rightWidth,
-      activeWorkspaceId: s.activeWorkspaceId,
-    });
+    persistPrefsFromState(get());
   },
 
   toggleLeft: () => {
-    const leftOpen = !get().leftOpen;
-    set({ leftOpen });
-    const s = get();
-    writeStoredPrefs({
-      theme: s.theme,
-      leftOpen,
-      leftWidth: s.leftWidth,
-      rightOpen: s.rightOpen,
-      rightWidth: s.rightWidth,
-      activeWorkspaceId: s.activeWorkspaceId,
-    });
+    set({ leftOpen: !get().leftOpen });
+    persistPrefsFromState(get());
   },
 
   toggleRight: () => {
-    const rightOpen = !get().rightOpen;
-    set({ rightOpen });
-    const s = get();
-    writeStoredPrefs({
-      theme: s.theme,
-      leftOpen: s.leftOpen,
-      leftWidth: s.leftWidth,
-      rightOpen,
-      rightWidth: s.rightWidth,
-      activeWorkspaceId: s.activeWorkspaceId,
-    });
+    set({ rightOpen: !get().rightOpen });
+    persistPrefsFromState(get());
   },
 
   setRightOpen: (rightOpen) => {
     set({ rightOpen });
-    const s = get();
-    writeStoredPrefs({
-      theme: s.theme,
-      leftOpen: s.leftOpen,
-      leftWidth: s.leftWidth,
-      rightOpen,
-      rightWidth: s.rightWidth,
-      activeWorkspaceId: s.activeWorkspaceId,
-    });
+    persistPrefsFromState(get());
   },
 
   setToastMessage: (toastMessage) => set({ toastMessage }),
 
   setLeftWidth: (width) => {
-    const leftWidth = clampLeftWidth(width);
-    set({ leftWidth });
-    const s = get();
-    writeStoredPrefs({
-      theme: s.theme,
-      leftOpen: s.leftOpen,
-      leftWidth,
-      rightOpen: s.rightOpen,
-      rightWidth: s.rightWidth,
-      activeWorkspaceId: s.activeWorkspaceId,
-    });
+    set({ leftWidth: clampLeftWidth(width) });
+    persistPrefsFromState(get());
   },
 
   setRightWidth: (width) => {
-    const rightWidth = clampRightWidth(width);
-    set({ rightWidth });
-    const s = get();
-    writeStoredPrefs({
-      theme: s.theme,
-      leftOpen: s.leftOpen,
-      leftWidth: s.leftWidth,
-      rightOpen: s.rightOpen,
-      rightWidth,
-      activeWorkspaceId: s.activeWorkspaceId,
+    set({ rightWidth: clampRightWidth(width) });
+    persistPrefsFromState(get());
+  },
+
+  toggleSplit: () => {
+    set({ splitOpen: !get().splitOpen });
+    persistPrefsFromState(get());
+  },
+
+  setSplitOpen: (splitOpen) => {
+    set({ splitOpen });
+    persistPrefsFromState(get());
+  },
+
+  setSplitRatio: (ratio) => {
+    set({ splitRatio: clampSplitRatio(ratio) });
+    persistPrefsFromState(get());
+  },
+
+  setSecondarySection: (secondarySection) => {
+    set({ secondarySection });
+    persistPrefsFromState(get());
+  },
+
+  setSecondaryWorkspaceId: (secondaryWorkspaceId) => {
+    set({
+      secondaryWorkspaceId,
+      secondaryFocusRootId: null,
+      secondaryFocusLabel: null,
+      secondaryGraphNavStack: [],
     });
+    persistPrefsFromState(get());
+  },
+
+  pushSecondaryFocusGraph: (rootId, label, currentViewport) => {
+    const s = get();
+    if (s.secondaryFocusRootId === rootId) {
+      if (s.secondarySection !== "graph") {
+        set({ secondarySection: "graph" });
+      }
+      return;
+    }
+    const existingIdx = s.secondaryGraphNavStack.findIndex(
+      (entry) => entry.focusRootId === rootId,
+    );
+    if (existingIdx >= 0) {
+      set({
+        secondaryGraphNavStack: s.secondaryGraphNavStack.slice(0, existingIdx),
+        secondaryFocusRootId: rootId,
+        secondaryFocusLabel: label,
+        secondarySection: "graph",
+      });
+      return;
+    }
+    set({
+      secondaryGraphNavStack: [
+        ...s.secondaryGraphNavStack,
+        {
+          workspaceId: s.secondaryWorkspaceId,
+          focusRootId: s.secondaryFocusRootId,
+          label: s.secondaryFocusLabel ?? "Board",
+          viewport: currentViewport,
+        },
+      ],
+      secondaryFocusRootId: rootId,
+      secondaryFocusLabel: label,
+      secondarySection: "graph",
+    });
+  },
+
+  popSecondaryGraphNav: () => {
+    const s = get();
+    if (s.secondaryGraphNavStack.length === 0) {
+      set({ secondaryFocusRootId: null, secondaryFocusLabel: null });
+      return;
+    }
+    const prev = s.secondaryGraphNavStack[s.secondaryGraphNavStack.length - 1];
+    set({
+      secondaryGraphNavStack: s.secondaryGraphNavStack.slice(0, -1),
+      secondaryWorkspaceId: prev.workspaceId,
+      secondaryFocusRootId: prev.focusRootId,
+      secondaryFocusLabel: prev.focusRootId ? prev.label : null,
+      secondaryPendingRestoreViewport: prev.viewport,
+    });
+  },
+
+  jumpToSecondaryGraphNavIndex: (index) => {
+    const s = get();
+    if (index < 0 || index >= s.secondaryGraphNavStack.length) {
+      return;
+    }
+    const target = s.secondaryGraphNavStack[index];
+    set({
+      secondaryGraphNavStack: s.secondaryGraphNavStack.slice(0, index),
+      secondaryWorkspaceId: target.workspaceId,
+      secondaryFocusRootId: target.focusRootId,
+      secondaryFocusLabel: target.focusRootId ? target.label : null,
+      secondaryPendingRestoreViewport: target.viewport,
+    });
+  },
+
+  exitSecondaryFocusGraph: () => {
+    const s = get();
+    const base = s.secondaryGraphNavStack[0];
+    set({
+      secondaryGraphNavStack: [],
+      secondaryWorkspaceId: base ? base.workspaceId : s.secondaryWorkspaceId,
+      secondaryFocusRootId: null,
+      secondaryFocusLabel: null,
+      secondaryPendingRestoreViewport: base ? base.viewport : null,
+    });
+  },
+
+  clearSecondaryPendingRestoreViewport: () => set({ secondaryPendingRestoreViewport: null }),
+
+  swapSplitPanes: () => {
+    const s = get();
+    set({
+      activeSection: s.secondarySection,
+      secondarySection: s.activeSection,
+      activeWorkspaceId: s.secondaryWorkspaceId,
+      secondaryWorkspaceId: s.activeWorkspaceId,
+      focusRootId: s.secondaryFocusRootId,
+      secondaryFocusRootId: s.focusRootId,
+      focusLabel: s.secondaryFocusLabel,
+      secondaryFocusLabel: s.focusLabel,
+      graphNavStack: s.secondaryGraphNavStack,
+      secondaryGraphNavStack: s.graphNavStack,
+    });
+    persistPrefsFromState(get());
   },
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -307,15 +471,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       focusLabel: null,
       graphNavStack: [],
     });
-    const s = get();
-    writeStoredPrefs({
-      theme: s.theme,
-      leftOpen: s.leftOpen,
-      leftWidth: s.leftWidth,
-      rightOpen: s.rightOpen,
-      rightWidth: s.rightWidth,
-      activeWorkspaceId,
-    });
+    persistPrefsFromState(get());
   },
   pushFocusGraph: (rootId, label, currentViewport) => {
     const s = get();

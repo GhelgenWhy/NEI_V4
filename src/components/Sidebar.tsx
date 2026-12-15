@@ -2,6 +2,7 @@ import {
   Archive,
   Award,
   BookOpen,
+  CheckSquare,
   Clock,
   FolderKanban,
   Inbox,
@@ -15,6 +16,7 @@ import { NAV_ITEMS, useUiStore, type NavSection } from "../state/uiStore";
 
 const NAV_ICONS: Record<NavSection, LucideIcon> = {
   today: SunMedium,
+  quick: CheckSquare,
   graph: Network,
   projects: FolderKanban,
   inbox: Inbox,

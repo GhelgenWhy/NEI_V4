@@ -30,6 +30,14 @@ describe("NEI v4 Desktop Shell", () => {
       focusLabel: null,
       graphNavStack: [],
       pendingRestoreViewport: null,
+      splitOpen: false,
+      splitRatio: 0.5,
+      secondarySection: "quick",
+      secondaryWorkspaceId: "default-global",
+      secondaryFocusRootId: null,
+      secondaryFocusLabel: null,
+      secondaryGraphNavStack: [],
+      secondaryPendingRestoreViewport: null,
       dataVersion: 0,
     });
   });
@@ -145,5 +153,28 @@ describe("NEI v4 Desktop Shell", () => {
 
     undoSpy.mockRestore();
     redoSpy.mockRestore();
+  });
+
+  it("toggles Split View with independent panes and invokes openNewWindow", async () => {
+    const winSpy = vi.spyOn(tauriApi, "openNewWindow").mockResolvedValue("nei-win-test");
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "Toggle split view" }));
+    expect(screen.getByRole("region", { name: "Primary split pane" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Secondary split pane" })).toBeInTheDocument();
+
+    const secondarySelect = screen.getByLabelText("Secondary pane view");
+    expect(secondarySelect).toHaveValue("quick");
+    await user.selectOptions(secondarySelect, "knowledge");
+    expect(secondarySelect).toHaveValue("knowledge");
+
+    await user.click(screen.getByRole("button", { name: "Open new window" }));
+    await waitFor(() => expect(winSpy).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole("button", { name: "Close split pane" }));
+    expect(screen.queryByRole("region", { name: "Secondary split pane" })).not.toBeInTheDocument();
+
+    winSpy.mockRestore();
   });
 });

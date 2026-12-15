@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatApiError, openNewWindow } from "../api/tauri";
 import { NAV_ITEMS, useUiStore } from "../state/uiStore";
 
 export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const activeSection = useUiStore((s) => s.activeSection);
+  const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId);
   const setActiveSection = useUiStore((s) => s.setActiveSection);
   const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
   const toggleLeft = useUiStore((s) => s.toggleLeft);
   const toggleRight = useUiStore((s) => s.toggleRight);
+  const toggleSplit = useUiStore((s) => s.toggleSplit);
+  const setToastMessage = useUiStore((s) => s.setToastMessage);
 
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -68,6 +73,30 @@ export function CommandPalette() {
           setOpen(false);
         },
       },
+      {
+        id: "toggle-split-view",
+        label: "Toggle Split View",
+        hint: "Layout",
+        run: () => {
+          toggleSplit();
+          setOpen(false);
+        },
+      },
+      {
+        id: "open-new-window",
+        label: "Open New Window",
+        hint: "Window",
+        run: () => {
+          setOpen(false);
+          const label =
+            NAV_ITEMS.find((item) => item.id === activeSection)?.label ?? activeSection;
+          void openNewWindow({
+            section: activeSection,
+            workspaceId: activeWorkspaceId,
+            title: `NEI — ${label}`,
+          }).catch((err) => setToastMessage(formatApiError(err)));
+        },
+      },
     ];
 
     const all = [...navActions, ...uiActions];
@@ -78,7 +107,19 @@ export function CommandPalette() {
         a.label.toLowerCase().includes(trimmed) ||
         a.hint.toLowerCase().includes(trimmed),
     );
-  }, [query, setActiveSection, setOpen, setQuickCaptureOpen, toggleTheme, toggleLeft, toggleRight]);
+  }, [
+    query,
+    activeSection,
+    activeWorkspaceId,
+    setActiveSection,
+    setOpen,
+    setQuickCaptureOpen,
+    toggleTheme,
+    toggleLeft,
+    toggleRight,
+    toggleSplit,
+    setToastMessage,
+  ]);
 
   if (!open) {
     return null;

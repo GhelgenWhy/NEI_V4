@@ -239,3 +239,65 @@ fn multi_board_positions_are_independent_while_entity_state_is_shared() {
         "Renamed Shared Project"
     );
 }
+
+#[test]
+fn global_graph_excludes_quick_pad_notes() {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open_or_create(dir.path()).unwrap();
+    let actor = Actor::user();
+
+    let regular = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Note,
+            title: "Regular Note".to_string(),
+            description: None,
+            status: None,
+            priority: None,
+            properties_json: None,
+            task_details: None,
+            markdown: Some("Visible on note filter".to_string()),
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let quick_pad = entity::create_entity(
+        &vault,
+        CreateEntityInput {
+            entity_type: EntityType::Note,
+            title: "Quick Scratchpad".to_string(),
+            description: None,
+            status: None,
+            priority: None,
+            properties_json: Some(json!({ "quick_pad": true })),
+            task_details: None,
+            markdown: Some("- [ ] Call mom".to_string()),
+        },
+        &actor,
+    )
+    .unwrap();
+
+    let global_notes = graph::query_graph(
+        &vault,
+        GraphQueryInput {
+            entity_types: Some(vec![EntityType::Note]),
+            ..Default::default()
+        },
+        Utc::now(),
+    )
+    .unwrap();
+    assert_eq!(global_notes.nodes.len(), 1);
+    assert_eq!(global_notes.nodes[0].entity.id, regular.entity.id);
+
+    // Quick pad remains accessible via entity_list and explicit entity_ids
+    let all_notes = entity::list_entities(
+        &vault,
+        nei_core::EntityFilter {
+            types: Some(vec![EntityType::Note]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(all_notes.iter().any(|e| e.id == quick_pad.entity.id));
+}

@@ -2,23 +2,18 @@
 
 **NEI v4** is a local-first **Personal Knowledge & Execution Graph** built with **Tauri 2**, **React**, **TypeScript**, **Rust**, and **SQLite**. It unifies knowledge, projects, tasks, events, decisions, logs, and skills on a single graph-backed data model so both the user and authorized external AI agents operate on the same source of truth.
 
-> **Project Status:** Stages 0–7 implemented and verified on Windows 11.
+> **Project Status:** Cross-platform v0.2.0 (Windows 11 + Linux Debian `.deb`, RedHat/Fedora `.rpm`, `.AppImage`).
 
-## Architecture at a Glance
+## Prerequisites (Windows 11 & Linux)
 
-- **Modular Monolith:** React UI → Tauri IPC commands → shared Rust core (`crates/nei-core`) → SQLite (WAL + FTS5 + `foreign_keys = ON` + `busy_timeout = 5000`) + local attachments.
-- **Single Source of Truth:** All persistent state lives in SQLite (`nei.db`); React/Zustand holds transient UI state only.
-- **Minimalist Desktop UI:** Neutral dark-first interface (`1280×720+`) with optional light theme, infinite graph canvas (`@xyflow/react` + ELK.js auto-layout with undo & pinned coordinates), Today command center, Projects, Inbox, Timeline, Knowledge (CodeMirror 6 + DOMPurify sanitized preview), Skills/Habits/Metrics/Decisions, and Archive.
-- **Agent-Ready by Design:** Local CLI (`crates/nei-cli`) and stdio MCP server share `crates/nei-core`, enforce optimistic revision checks, and stage agent changes as diffed `proposals` reviewed by the user.
-
-See `docs/ARCHITECTURE.md`, `docs/DOMAIN_MODEL.md`, `docs/UI_SPEC.md`, `docs/AGENT_PROTOCOL.md`, and `docs/IMPLEMENTATION_STATUS.md`.
-
-## Prerequisites (Windows 11 Target)
-
+**Windows 11:**
 - **Node.js** and **pnpm**
 - **Rust toolchain** (`rustup`, `cargo`, `rustc`)
 - **Microsoft C++ Build Tools** (MSVC / Windows SDK)
 - **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11)
+
+**Linux (Debian/Ubuntu & Fedora/RHEL):**
+- Download unified `.deb`, `.rpm`, or `.AppImage` + CLI installers from [GitHub Releases](https://github.com/GhelgenWhy/NEI_V4/releases), or run the one-line unified installer (`curl -fsSL https://raw.githubusercontent.com/GhelgenWhy/NEI_V4/main/scripts/install-linux.sh | bash`). Both install the desktop app (`/usr/bin/nei-desktop`, `/usr/bin/nei`) and CLI/MCP (`/usr/bin/nei-cli`) together. See [docs/LINUX_INSTALL.md](docs/LINUX_INSTALL.md).
 
 ## Workspace Layout
 

@@ -6,10 +6,10 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use clap::{Parser, Subcommand};
-use nei_core::service::{entity, graph, proposal, search, task_engine, today};
+use nei_core::service::{entity, graph, proposal, search, task_engine, today, workspace};
 use nei_core::{
-    Actor, ApiError, DomainError, EntityFilter, EntityType, ErrorCode, GraphQueryInput,
-    ProposalOperation, SearchInput, Vault,
+    Actor, ApiError, CanvasPositionInput, CreateWorkspaceInput, DomainError, EntityFilter,
+    EntityType, ErrorCode, GraphQueryInput, ProposalOperation, SearchInput, Vault,
 };
 use serde::Serialize;
 
@@ -49,6 +49,10 @@ enum Commands {
     Proposal {
         #[command(subcommand)]
         action: ProposalCmd,
+    },
+    Workspace {
+        #[command(subcommand)]
+        action: WorkspaceCmd,
     },
     /// Run MCP JSON-RPC 2.0 server over stdin/stdout
     McpStdio,
@@ -122,6 +126,23 @@ enum ProposalCmd {
     },
 }
 
+#[derive(Subcommand)]
+enum WorkspaceCmd {
+    List,
+    Create {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "manual")]
+        mode: String,
+    },
+    Place {
+        #[arg(long)]
+        workspace_id: String,
+        #[arg(long)]
+        file: PathBuf,
+    },
+}
+
 fn print_json<T: Serialize>(value: &T) {
     println!(
         "{}",
@@ -138,9 +159,12 @@ fn fail(err: ApiError) -> ! {
 }
 
 fn run_cli(cli: Cli) -> Result<(), DomainError> {
-    let vault_path = cli.vault.ok_or_else(|| {
-        DomainError::Validation("--vault <path> (or NEI_VAULT env var) is required".to_string())
-    })?;
+    let vault_path = cli
+        .vault
+        .or_else(|| std::env::var_os("NEI_VAULT").map(PathBuf::from))
+        .ok_or_else(|| {
+            DomainError::Validation("--vault <path> (or NEI_VAULT env var) is required".to_string())
+        })?;
     let vault = Vault::open_existing(&vault_path)?;
 
     match cli.command {
@@ -268,6 +292,40 @@ fn run_cli(cli: Cli) -> Result<(), DomainError> {
             }
             ProposalCmd::Reject { id } => {
                 let res = proposal::reject_proposal(&vault, &id, &Actor::user())?;
+                print_json(&res);
+                Ok(())
+            }
+        },
+        Commands::Workspace { action } => match action {
+            WorkspaceCmd::List => {
+                let res = workspace::list_workspaces(&vault)?;
+                print_json(&res);
+                Ok(())
+            }
+            WorkspaceCmd::Create { name, mode } => {
+                let res = workspace::create_workspace(
+                    &vault,
+                    CreateWorkspaceInput {
+                        name,
+                        mode,
+                        root_entity_id: None,
+                        query_json: None,
+                        viewport_json: None,
+                    },
+                    &Actor::user(),
+                )?;
+                print_json(&res);
+                Ok(())
+            }
+            WorkspaceCmd::Place { workspace_id, file } => {
+                let raw = fs::read_to_string(&file)?;
+                let positions: Vec<CanvasPositionInput> = serde_json::from_str(&raw)?;
+                let res = workspace::save_canvas_positions(
+                    &vault,
+                    &workspace_id,
+                    positions,
+                    &Actor::user(),
+                )?;
                 print_json(&res);
                 Ok(())
             }

@@ -893,3 +893,16 @@ export async function backupCreateVerified(backupDir: string): Promise<BackupMan
   requireTauri();
   return invoke<BackupManifest>("backup_create_verified", { backupDir });
 }
+
+export async function openNewWindow(options?: {
+  section?: string;
+  workspaceId?: string;
+  title?: string;
+}): Promise<string> {
+  requireTauri();
+  return invoke<string>("window_open_new", {
+    section: options?.section ?? null,
+    workspaceId: options?.workspaceId ?? null,
+    title: options?.title ?? null,
+  });
+}

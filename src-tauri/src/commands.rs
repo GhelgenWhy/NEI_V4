@@ -660,3 +660,39 @@ pub fn backup_restore_verified(
     backup::verify_and_restore_backup(Path::new(&backup_dir), Path::new(&staging_target_dir))
         .map_err(|e| e.to_api_error())
 }
+
+#[tauri::command]
+pub fn window_open_new(
+    app: tauri::AppHandle,
+    section: Option<String>,
+    workspace_id: Option<String>,
+    title: Option<String>,
+) -> Result<String, ApiError> {
+    let label = format!("nei-win-{}", uuid::Uuid::new_v4().simple());
+    let mut params = Vec::new();
+    if let Some(sec) = section.filter(|s| !s.trim().is_empty()) {
+        params.push(format!("section={}", sec.trim()));
+    }
+    if let Some(ws) = workspace_id.filter(|s| !s.trim().is_empty()) {
+        params.push(format!("workspace={}", ws.trim()));
+    }
+    let url_str = if params.is_empty() {
+        "index.html".to_string()
+    } else {
+        format!("index.html?{}", params.join("&"))
+    };
+    let win_title = title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "NEI".to_string());
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url_str.into()))
+        .title(win_title)
+        .inner_size(1180.0, 760.0)
+        .min_inner_size(860.0, 560.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| ApiError {
+            code: ErrorCode::Internal,
+            message: format!("failed to open new window: {e}"),
+        })?;
+    Ok(label)
+}

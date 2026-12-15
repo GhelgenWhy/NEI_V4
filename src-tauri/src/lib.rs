@@ -105,6 +105,7 @@ pub fn run() {
             commands::reviews_due,
             commands::backup_create_verified,
             commands::backup_restore_verified,
+            commands::window_open_new,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEI desktop application");

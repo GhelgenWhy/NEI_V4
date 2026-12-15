@@ -1,4 +1,6 @@
 import {
+  Columns2,
+  ExternalLink,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -10,11 +12,18 @@ import {
   Moon,
   Undo2,
 } from "lucide-react";
-import { formatApiError, historyRedoLatest, historyUndoLatest } from "../api/tauri";
+import {
+  formatApiError,
+  historyRedoLatest,
+  historyUndoLatest,
+  openNewWindow,
+} from "../api/tauri";
 import { NAV_ITEMS, useUiStore } from "../state/uiStore";
 
 export function TopBar() {
   const activeSection = useUiStore((s) => s.activeSection);
+  const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId);
+  const splitOpen = useUiStore((s) => s.splitOpen);
   const theme = useUiStore((s) => s.theme);
   const leftOpen = useUiStore((s) => s.leftOpen);
   const rightOpen = useUiStore((s) => s.rightOpen);
@@ -23,12 +32,26 @@ export function TopBar() {
   const toggleTheme = useUiStore((s) => s.toggleTheme);
   const toggleLeft = useUiStore((s) => s.toggleLeft);
   const toggleRight = useUiStore((s) => s.toggleRight);
+  const toggleSplit = useUiStore((s) => s.toggleSplit);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setVaultModalOpen = useUiStore((s) => s.setVaultModalOpen);
   const setProposalsModalOpen = useUiStore((s) => s.setProposalsModalOpen);
   const setActiveSection = useUiStore((s) => s.setActiveSection);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
   const setToastMessage = useUiStore((s) => s.setToastMessage);
+
+  const handleOpenNewWindow = async () => {
+    const label = NAV_ITEMS.find((item) => item.id === activeSection)?.label ?? activeSection;
+    try {
+      await openNewWindow({
+        section: activeSection,
+        workspaceId: activeWorkspaceId,
+        title: `NEI — ${label}`,
+      });
+    } catch (err) {
+      setToastMessage(formatApiError(err));
+    }
+  };
 
   const handleGlobalUndo = async () => {
     try {
@@ -138,6 +161,29 @@ export function TopBar() {
           title={vaultInfo ? `Active vault: ${vaultInfo.path}` : "Open or create a vault"}
         >
           Vault: {vaultName}
+        </button>
+
+        <button
+          type="button"
+          className="icon-button"
+          onClick={toggleSplit}
+          aria-pressed={splitOpen}
+          aria-label="Toggle split view"
+          title="Open two boards or views side by side"
+        >
+          <Columns2 size={14} aria-hidden="true" />
+          <span>Split</span>
+        </button>
+
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => void handleOpenNewWindow()}
+          aria-label="Open new window"
+          title="Open another independent NEI window"
+        >
+          <ExternalLink size={14} aria-hidden="true" />
+          <span>Window</span>
         </button>
 
         <button

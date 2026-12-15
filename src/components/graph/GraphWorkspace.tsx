@@ -6,20 +6,26 @@ import {
   MarkerType,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useNodesState,
   useReactFlow,
   useViewportStore,
   type Connection,
   type Edge,
   type OnNodeDrag,
+  type OnSelectionChangeParams,
   type Viewport,
 } from "@xyflow/react";
 import {
   demoSeed,
   documentGet,
   documentSave,
+  entityArchive,
   entityCreate,
+  entityDeactivate,
+  entityDeletePermanently,
   entityList,
+  entityTrash,
   entityUpdate,
   formatApiError,
   graphQuery,
@@ -210,7 +216,24 @@ function buildFlowEdge(
   };
 }
 
-function GraphCanvasInner() {
+export interface GraphWorkspaceProps {
+  paneRole?: "primary" | "secondary";
+}
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable ||
+    Boolean(target.closest(".cm-editor"))
+  );
+}
+
+function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
+  const isSecondary = paneRole === "secondary";
   const rf = useReactFlow<NeiFlowNode, Edge>();
   const rfRef = useRef(rf);
   rfRef.current = rf;
@@ -219,22 +242,47 @@ function GraphCanvasInner() {
   const updateEdgeConfig = useAppearanceStore((s) => s.updateEdgeConfig);
   const updateGraphConfig = useAppearanceStore((s) => s.updateGraphConfig);
 
-  const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId);
-  const focusRootId = useUiStore((s) => s.focusRootId);
-  const focusLabel = useUiStore((s) => s.focusLabel);
-  const graphNavStack = useUiStore((s) => s.graphNavStack);
-  const pendingRestoreViewport = useUiStore((s) => s.pendingRestoreViewport);
+  const activeWorkspaceId = useUiStore((s) =>
+    isSecondary ? s.secondaryWorkspaceId : s.activeWorkspaceId,
+  );
+  const focusRootId = useUiStore((s) =>
+    isSecondary ? s.secondaryFocusRootId : s.focusRootId,
+  );
+  const focusLabel = useUiStore((s) =>
+    isSecondary ? s.secondaryFocusLabel : s.focusLabel,
+  );
+  const graphNavStack = useUiStore((s) =>
+    isSecondary ? s.secondaryGraphNavStack : s.graphNavStack,
+  );
+  const pendingRestoreViewport = useUiStore((s) =>
+    isSecondary ? s.secondaryPendingRestoreViewport : s.pendingRestoreViewport,
+  );
   const selectedEntityId = useUiStore((s) => s.selectedEntityId);
   const dataVersion = useUiStore((s) => s.dataVersion);
 
-  const setActiveWorkspaceId = useUiStore((s) => s.setActiveWorkspaceId);
+  const setActiveWorkspaceId = useUiStore((s) =>
+    isSecondary ? s.setSecondaryWorkspaceId : s.setActiveWorkspaceId,
+  );
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
-  const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
-  const popGraphNav = useUiStore((s) => s.popGraphNav);
-  const jumpToGraphNavIndex = useUiStore((s) => s.jumpToGraphNavIndex);
-  const exitFocusGraph = useUiStore((s) => s.exitFocusGraph);
-  const clearPendingRestoreViewport = useUiStore((s) => s.clearPendingRestoreViewport);
+  const pushFocusGraph = useUiStore((s) =>
+    isSecondary ? s.pushSecondaryFocusGraph : s.pushFocusGraph,
+  );
+  const popGraphNav = useUiStore((s) =>
+    isSecondary ? s.popSecondaryGraphNav : s.popGraphNav,
+  );
+  const jumpToGraphNavIndex = useUiStore((s) =>
+    isSecondary ? s.jumpToSecondaryGraphNavIndex : s.jumpToGraphNavIndex,
+  );
+  const exitFocusGraph = useUiStore((s) =>
+    isSecondary ? s.exitSecondaryFocusGraph : s.exitFocusGraph,
+  );
+  const clearPendingRestoreViewport = useUiStore((s) =>
+    isSecondary
+      ? s.clearSecondaryPendingRestoreViewport
+      : s.clearPendingRestoreViewport,
+  );
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
+  const setToastMessage = useUiStore((s) => s.setToastMessage);
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null);
@@ -266,6 +314,14 @@ function GraphCanvasInner() {
   const [layoutUndoStack, setLayoutUndoStack] = useState<PositionedPoint[][]>([]);
   const [layoutRedoStack, setLayoutRedoStack] = useState<PositionedPoint[][]>([]);
   const [confirmDeleteBoard, setConfirmDeleteBoard] = useState(false);
+
+  const [ctrlPanHeld, setCtrlPanHeld] = useState(false);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [confirmBatchPermDelete, setConfirmBatchPermDelete] = useState(false);
+  const selectedNodeIdsRef = useRef<string[]>([]);
+  selectedNodeIdsRef.current = selectedNodeIds;
+  const workspaceElRef = useRef<HTMLDivElement>(null);
 
   // Modals inside GraphWorkspace
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -427,6 +483,58 @@ function GraphCanvasInner() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta") {
+        setCtrlPanHeld(true);
+        return;
+      }
+      if (e.key === " " && !isEditableEventTarget(e.target)) {
+        setCtrlPanHeld(true);
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && !isEditableEventTarget(e.target)) {
+        const activeEl = document.activeElement;
+        const inThisWorkspace =
+          Boolean(e.target instanceof Node && workspaceElRef.current?.contains(e.target)) ||
+          Boolean(activeEl && workspaceElRef.current?.contains(activeEl)) ||
+          (!isSecondary && (activeEl === document.body || activeEl === null));
+        if (!inThisWorkspace) return;
+        const targets =
+          selectedNodeIdsRef.current.length > 0
+            ? selectedNodeIdsRef.current
+            : useUiStore.getState().selectedEntityId
+              ? [useUiStore.getState().selectedEntityId!]
+              : [];
+        if (targets.length > 0) {
+          e.preventDefault();
+          setPendingDeleteIds(Array.from(new Set(targets)));
+          setConfirmBatchPermDelete(false);
+        }
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta" || e.key === " ") {
+        setCtrlPanHeld(e.ctrlKey || e.metaKey);
+      }
+    };
+    const resetPan = () => setCtrlPanHeld(false);
+    const onVisibility = () => {
+      if (document.hidden) setCtrlPanHeld(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", resetPan);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", resetPan);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [isSecondary]);
 
   const currentWsCollapsedKey = activeWorkspace?.id ?? activeWorkspaceId;
   const collapsedIds = useMemo(
@@ -655,9 +763,11 @@ function GraphCanvasInner() {
       }
     }
 
+    const selectedIdSet = new Set(selectedNodeIds);
     const enrichedNodes: NeiFlowNode[] = filteredVisibleNodes.map((n) => {
       const directChildren = containsChildren.get(n.id) ?? [];
-      const isSelected = n.id === selectedEntityId;
+      const isSelected =
+        selectedNodeIds.length > 0 ? selectedIdSet.has(n.id) : n.id === selectedEntityId;
       const isNeighbor =
         hasSelectionHighlight && !isSelected && highlightedNeighbors.has(n.id);
       const isDimmed =
@@ -698,7 +808,7 @@ function GraphCanvasInner() {
       visibleEdges: builtEdges,
       activeCollapsedCount: collapsedPresent,
     };
-  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, appearance, toggleGroupCollapse, handleQuickNoteSave, hiddenEntityIds, showDeactivated, showClosed, focusRootId]);
+  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, selectedNodeIds, appearance, toggleGroupCollapse, handleQuickNoteSave, hiddenEntityIds, showDeactivated, showClosed, focusRootId]);
 
   const handleNodeDragStop: OnNodeDrag<NeiFlowNode> = useCallback(
     async (_event, node, draggedNodes) => {
@@ -1086,10 +1196,47 @@ function GraphCanvasInner() {
 
   const handleHideSelected = async () => {
     const ws = activeWorkspaceRef.current ?? activeWorkspace;
-    if (!ws || !selectedEntityId) return;
-    if (hiddenEntityIds.includes(selectedEntityId)) return;
+    const targets =
+      selectedNodeIds.length > 0
+        ? selectedNodeIds
+        : selectedEntityId
+          ? [selectedEntityId]
+          : [];
+    if (!ws || targets.length === 0) return;
+    await handleBatchHide(targets);
+  };
+
+  const clearSelection = useCallback(() => {
+    setSelectedNodeIds([]);
+    setPendingDeleteIds(null);
+    setConfirmBatchPermDelete(false);
+    setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
+    setSelectedEntityId(null);
+  }, [setNodes, setSelectedEntityId]);
+
+  const handleSelectionChange = useCallback(
+    (params: OnSelectionChangeParams<NeiFlowNode, Edge>) => {
+      const ids = params.nodes.map((n) => n.id);
+      const prev = selectedNodeIdsRef.current;
+      const same =
+        ids.length === prev.length && ids.every((id, idx) => id === prev[idx]);
+      if (!same) {
+        setSelectedNodeIds(ids);
+        if (ids.length === 1) {
+          setSelectedEntityId(ids[0]);
+        } else if (ids.length === 0 && prev.length > 0) {
+          setSelectedEntityId(null);
+        }
+      }
+    },
+    [setSelectedEntityId],
+  );
+
+  const handleBatchHide = async (ids: string[]) => {
+    const ws = activeWorkspaceRef.current ?? activeWorkspace;
+    if (!ws || ids.length === 0) return;
     try {
-      const nextHidden = [...hiddenEntityIds, selectedEntityId];
+      const nextHidden = Array.from(new Set([...hiddenEntityIds, ...ids]));
       const nextQuery = {
         ...(ws.query_json ?? {}),
         hidden_entity_ids: nextHidden,
@@ -1097,9 +1244,39 @@ function GraphCanvasInner() {
       const updated = await workspaceUpdate(ws.id, { query_json: nextQuery });
       setActiveWorkspace(updated);
       activeWorkspaceRef.current = updated;
-      setSelectedEntityId(null);
+      clearSelection();
+      setToastMessage(`Hidden ${ids.length} item(s) on board`);
     } catch (err) {
       setErrorMsg(formatApiError(err));
+    }
+  };
+
+  const runBatchEntityMutation = async (
+    ids: string[],
+    label: string,
+    op: (id: string, revision: number) => Promise<unknown>,
+  ) => {
+    if (ids.length === 0) return;
+    setBusy(true);
+    setErrorMsg(null);
+    let succeeded = 0;
+    const revById = new Map(nodes.map((n) => [n.id, n.data.entity.revision]));
+    try {
+      for (const id of ids) {
+        const rev = revById.get(id) ?? 1;
+        await op(id, rev);
+        succeeded += 1;
+      }
+      clearSelection();
+      bumpDataVersion();
+      setToastMessage(`${label}: ${succeeded} item(s)`);
+    } catch (err) {
+      if (succeeded > 0) {
+        bumpDataVersion();
+      }
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1173,16 +1350,23 @@ function GraphCanvasInner() {
   );
 
   const isManualBoard = !focusRootId && activeWorkspace?.mode === "manual";
+  const activeSelectionIds = useMemo(() => {
+    if (pendingDeleteIds && pendingDeleteIds.length > 0) return pendingDeleteIds;
+    if (selectedNodeIds.length > 0) return selectedNodeIds;
+    return selectedEntityId ? [selectedEntityId] : [];
+  }, [pendingDeleteIds, selectedNodeIds, selectedEntityId]);
+  const showSelectionBar = selectedNodeIds.length > 1 || (pendingDeleteIds !== null && pendingDeleteIds.length > 0);
+  const idSuffix = isSecondary ? "-secondary" : "";
 
   return (
-    <div className="graph-workspace" aria-label="Graph workspace">
+    <div ref={workspaceElRef} className="graph-workspace" aria-label="Graph workspace">
       <div className="graph-toolbar">
         <div className="graph-toolbar-group">
-          <label className="workspace-meta" htmlFor="board-select">
+          <label className="workspace-meta" htmlFor={`board-select${idSuffix}`}>
             Board:
           </label>
           <select
-            id="board-select"
+            id={`board-select${idSuffix}`}
             className="graph-select"
             value={activeWorkspace?.id ?? activeWorkspaceId}
             onChange={(e) => {
@@ -1443,8 +1627,118 @@ function GraphCanvasInner() {
               Redo Layout
             </button>
           )}
+          <span
+            className={`graph-pan-hint${ctrlPanHeld ? " is-pan-active" : ""}`}
+            title="Left-click drag selects nodes; hold Ctrl (or middle/right click) to pan the board"
+          >
+            {ctrlPanHeld ? "Panning (Ctrl)" : "Select · Ctrl+Drag: Pan"}
+          </span>
         </div>
       </div>
+
+      {showSelectionBar && (
+        <div className="graph-selection-bar" role="region" aria-label="Selected nodes actions">
+          <span className="graph-filter-heading">
+            {pendingDeleteIds
+              ? `Remove ${activeSelectionIds.length} selected?`
+              : `${activeSelectionIds.length} selected`}
+          </span>
+          <div className="graph-toolbar-group">
+            <button
+              type="button"
+              className="graph-btn"
+              disabled={busy}
+              onClick={() => void handleBatchHide(activeSelectionIds)}
+            >
+              Hide
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              disabled={busy}
+              onClick={() =>
+                void runBatchEntityMutation(
+                  activeSelectionIds,
+                  "Deactivated",
+                  (id, rev) => entityDeactivate(id, rev),
+                )
+              }
+            >
+              Deactivate
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              disabled={busy}
+              onClick={() =>
+                void runBatchEntityMutation(
+                  activeSelectionIds,
+                  "Archived",
+                  (id, rev) => entityArchive(id, rev),
+                )
+              }
+            >
+              Archive
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              disabled={busy}
+              onClick={() =>
+                void runBatchEntityMutation(
+                  activeSelectionIds,
+                  "Moved to Trash",
+                  (id, rev) => entityTrash(id, rev),
+                )
+              }
+            >
+              Trash
+            </button>
+            {confirmBatchPermDelete ? (
+              <>
+                <button
+                  type="button"
+                  className="graph-btn btn-danger-solid"
+                  disabled={busy}
+                  onClick={() =>
+                    void runBatchEntityMutation(
+                      activeSelectionIds,
+                      "Deleted permanently",
+                      (id, rev) => entityDeletePermanently(id, rev),
+                    )
+                  }
+                >
+                  Confirm Delete ({activeSelectionIds.length})
+                </button>
+                <button
+                  type="button"
+                  className="graph-btn"
+                  disabled={busy}
+                  onClick={() => setConfirmBatchPermDelete(false)}
+                >
+                  Keep
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="graph-btn btn-danger-outline"
+                disabled={busy}
+                onClick={() => setConfirmBatchPermDelete(true)}
+              >
+                Delete Permanently
+              </button>
+            )}
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={clearSelection}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {filterOpen && (
         <div className="graph-filter-bar" aria-label="Graph filters">
@@ -1618,7 +1912,12 @@ function GraphCanvasInner() {
         </div>
       )}
 
-      <div ref={canvasWrapRef} className="graph-canvas-wrap" data-zoom-tier="medium">
+      <div
+        ref={canvasWrapRef}
+        className="graph-canvas-wrap"
+        data-zoom-tier="medium"
+        data-pan-mode={ctrlPanHeld ? "true" : "false"}
+      >
         <ReactFlow
           nodes={visibleNodes}
           edges={visibleEdges}
@@ -1626,16 +1925,28 @@ function GraphCanvasInner() {
           connectionMode={ConnectionMode.Loose}
           onlyRenderVisibleElements={visibleNodes.length > 60}
           onNodesChange={onNodesChange}
-          onNodeClick={(_e, node) => setSelectedEntityId(node.id)}
+          onNodeClick={(_e, node) => {
+            setSelectedEntityId(node.id);
+          }}
           onNodeDoubleClick={(_e, node) => {
             pushFocusGraph(node.id, node.data.entity.title, rf.getViewport());
           }}
-          onPaneClick={() => setSelectedEntityId(null)}
+          onPaneClick={() => {
+            setSelectedNodeIds([]);
+            setPendingDeleteIds(null);
+            setConfirmBatchPermDelete(false);
+            setSelectedEntityId(null);
+          }}
+          onSelectionChange={handleSelectionChange}
           onNodeDragStop={handleNodeDragStop}
           onMoveEnd={handleMoveEnd}
           onConnect={handleConnect}
-          selectionOnDrag
+          selectionOnDrag={!ctrlPanHeld}
+          panOnDrag={ctrlPanHeld ? [0, 1, 2] : [1, 2]}
+          selectionMode={SelectionMode.Partial}
           multiSelectionKeyCode="Shift"
+          panActivationKeyCode={null}
+          deleteKeyCode={null}
           fitView={visibleNodes.length > 0 && !activeWorkspace?.viewport_json}
           minZoom={0.2}
           maxZoom={2.0}
@@ -1963,10 +2274,10 @@ function GraphCanvasInner() {
   );
 }
 
-export function GraphWorkspace() {
+export function GraphWorkspace({ paneRole = "primary" }: GraphWorkspaceProps) {
   return (
     <ReactFlowProvider>
-      <GraphCanvasInner />
+      <GraphCanvasInner paneRole={paneRole} />
     </ReactFlowProvider>
   );
 }

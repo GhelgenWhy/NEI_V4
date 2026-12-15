@@ -13,6 +13,10 @@ use crate::model::{
 use crate::service::entity::{fetch_entity_conn, list_entities_conn};
 use crate::service::task_engine::compute_task_availability_conn;
 
+fn is_quick_pad(entity: &Entity) -> bool {
+    entity.properties_json.get("quick_pad") == Some(&Value::Bool(true))
+}
+
 pub fn query_graph(
     vault: &Vault,
     input: GraphQueryInput,
@@ -103,14 +107,18 @@ pub fn query_graph(
                 statuses: None,
                 include_archived: input.include_archived,
                 parent_id: None,
-                limit: Some((limit + 1) as u32),
+                limit: Some(1000),
                 offset: Some(0),
             },
         )?;
-        if fetched.len() > limit {
+        let filtered: Vec<Entity> = fetched
+            .into_iter()
+            .filter(|e| !is_quick_pad(e))
+            .collect();
+        if filtered.len() > limit {
             truncated = true;
         }
-        fetched.into_iter().take(limit).collect()
+        filtered.into_iter().take(limit).collect()
     };
 
     let node_ids: HashSet<String> = selected_entities.iter().map(|e| e.id.clone()).collect();
