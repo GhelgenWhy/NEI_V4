@@ -4,6 +4,7 @@ import {
   entityArchive,
   entityCreate,
   entityDeactivate,
+  entityDeletePermanently,
   entityTrash,
   entityUpdate,
   formatApiError,
@@ -12,6 +13,7 @@ import {
   relationCreate,
   type ProjectOverview,
 } from "../../api/tauri";
+import { openContextMenu, type ContextMenuItem } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
@@ -20,6 +22,7 @@ export function ProjectsView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const selectedEntityId = useUiStore((s) => s.selectedEntityId);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
   const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
@@ -185,11 +188,105 @@ export function ProjectsView() {
         <ul className="entity-list">
           {filteredProjects.map(({ project, next_action }) => {
             const deact = isEntityDeactivated(project);
+            const handleCloseProject = async () => {
+              try {
+                await entityUpdate(project.id, { status: "completed" }, project.revision);
+                const todayStr = new Date().toISOString().slice(0, 10);
+                const ev = await entityCreate({
+                  type: "event",
+                  title: `Closed project: ${project.title}`,
+                  status: "completed",
+                  description: `Project completed on ${todayStr}`,
+                  properties_json: {
+                    event_kind: "project_closed",
+                    project_id: project.id,
+                    closed_date: todayStr,
+                  },
+                });
+                await relationCreate({
+                  source_id: project.id,
+                  target_id: ev.id,
+                  type: "recorded_in",
+                });
+                bumpDataVersion();
+              } catch (err) {
+                setErrorMsg(formatApiError(err));
+              }
+            };
+            const openProjMenu = (e: React.MouseEvent) => {
+              const items: ContextMenuItem[] = [
+                {
+                  id: "p-graph",
+                  label: "Open Focus Graph",
+                  onSelect: () => openProjectGraph(project.id, project.title),
+                },
+                {
+                  id: "p-inspect",
+                  label: "Open in Inspector",
+                  onSelect: () => {
+                    setSelectedEntityId(project.id);
+                    setRightOpen(true);
+                  },
+                },
+              ];
+              if (project.status !== "completed") {
+                items.push({
+                  id: "p-close",
+                  label: "Close Project (Complete)",
+                  onSelect: handleCloseProject,
+                });
+              }
+              items.push(
+                { id: "p-sep", separator: true },
+                {
+                  id: "p-deact",
+                  label: deact ? "Activate" : "Deactivate",
+                  onSelect: async () => {
+                    if (deact) {
+                      await entityActivate(project.id, project.revision);
+                    } else {
+                      await entityDeactivate(project.id, project.revision);
+                    }
+                    bumpDataVersion();
+                  },
+                },
+                {
+                  id: "p-archive",
+                  label: "Archive",
+                  onSelect: async () => {
+                    await entityArchive(project.id, project.revision);
+                    bumpDataVersion();
+                  },
+                },
+                {
+                  id: "p-trash",
+                  label: "Move to Trash",
+                  danger: true,
+                  onSelect: async () => {
+                    await entityTrash(project.id, project.revision);
+                    bumpDataVersion();
+                  },
+                },
+                {
+                  id: "p-delete",
+                  label: "Delete Permanently",
+                  danger: true,
+                  confirmLabel: "Confirm Permanent Delete?",
+                  onSelect: async () => {
+                    await entityDeletePermanently(project.id, project.revision);
+                    if (selectedEntityId === project.id) setSelectedEntityId(null);
+                    bumpDataVersion();
+                  },
+                },
+              );
+              openContextMenu(e, items, project.title);
+            };
             return (
               <li
                 key={project.id}
                 className={`entity-row ${selectedEntityId === project.id ? "is-selected" : ""}`}
                 style={{ borderLeftColor: `var(--entity-${project.type})` }}
+                onContextMenu={openProjMenu}
               >
                 <div className="entity-row-main">
                   <button

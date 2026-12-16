@@ -7,6 +7,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { VaultModal } from "./components/VaultModal";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { ProposalsModal } from "./components/ProposalsModal";
+import { ContextMenu } from "./components/ContextMenu";
 import {
   dbRevision,
   formatApiError,
@@ -17,6 +18,7 @@ import {
   proposalList,
 } from "./api/tauri";
 import { useAppearanceStore } from "./state/appearanceStore";
+import { useContextMenuStore } from "./state/contextMenuStore";
 import { useUiStore } from "./state/uiStore";
 import { useViewFiltersStore } from "./state/viewFiltersStore";
 import { applyAppearanceToDom } from "./theme/applyAppearance";
@@ -142,6 +144,10 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (useContextMenuStore.getState().open) {
+          useContextMenuStore.getState().close();
+          return;
+        }
         const state = useUiStore.getState();
         if (
           state.commandPaletteOpen ||
@@ -285,6 +291,7 @@ export function App() {
       <QuickCaptureModal />
       <ProposalsModal />
       <VaultModal />
+      <ContextMenu />
 
       {toastMessage && (
         <div className="app-toast" role="status" aria-live="polite">

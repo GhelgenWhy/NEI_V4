@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { useUiStore } from "../../state/uiStore";
@@ -502,6 +502,20 @@ describe("Stage 3 Execution Views", () => {
         target_id: "ev-close-1",
         type: "recorded_in",
       });
+    });
+  });
+
+  it("opens right-click context menu on tasks and projects to run lifecycle actions", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const taskRow = await screen.findByTestId("today-task-t-ready");
+    fireEvent.contextMenu(taskRow, { clientX: 200, clientY: 200 });
+
+    const taskMenu = await screen.findByRole("menu", { name: "Address feedback" });
+    await user.click(within(taskMenu).getByRole("menuitem", { name: "Mark Done" }));
+    await waitFor(() => {
+      expect(mocked.taskTransition).toHaveBeenCalledWith("t-ready", "done", 1);
     });
   });
 });

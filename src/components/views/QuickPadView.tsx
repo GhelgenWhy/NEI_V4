@@ -13,6 +13,7 @@ import {
   type DocumentRecord,
   type Entity,
 } from "../../api/tauri";
+import { openContextMenu } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import {
   countMarkdownCheckboxes,
@@ -42,6 +43,7 @@ export function QuickPadView() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const editorRef = useRef<LiveMarkdownEditorHandle | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const activePadRef = useRef<Entity | null>(null);
   const docRecordRef = useRef<DocumentRecord | null>(null);
   const titleDraftRef = useRef(titleDraft);
@@ -273,6 +275,71 @@ export function QuickPadView() {
     }
   };
 
+  const handleDuplicatePad = async (pad: Entity) => {
+    setBusy(true);
+    try {
+      await flushSave();
+      const rec = await documentGet(pad.id);
+      const created = await entityCreate({
+        type: "note",
+        title: `${pad.title} (copy)`,
+        status: "active",
+        properties_json: {
+          ...(pad.properties_json ?? {}),
+          quick_pad: true,
+          folder: "Quick",
+          checkbox_stats: countMarkdownCheckboxes(rec.markdown),
+        },
+        markdown: rec.markdown,
+      });
+      setPads((prev) => [created, ...prev]);
+      loadedPadIdRef.current = created.id;
+      setTitleDraft(created.title);
+      setMarkdownDraft(rec.markdown);
+      setDocRecord({ entity_id: created.id, markdown: rec.markdown, revision: 1 });
+      setActivePadId(created.id);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTrashSpecificPad = async (pad: Entity) => {
+    setBusy(true);
+    try {
+      await entityTrash(pad.id, pad.revision);
+      if (activePadId === pad.id) {
+        loadedPadIdRef.current = null;
+        setConfirmPermDelete(false);
+      }
+      setToastMessage(`Moved '${pad.title}' to Trash`);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePermSpecificPad = async (pad: Entity) => {
+    setBusy(true);
+    try {
+      await entityDeletePermanently(pad.id, pad.revision);
+      if (activePadId === pad.id) {
+        loadedPadIdRef.current = null;
+        setConfirmPermDelete(false);
+      }
+      setToastMessage(`Deleted '${pad.title}'`);
+      bumpDataVersion();
+    } catch (err) {
+      setErrorMsg(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const filteredPads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return pads;
@@ -341,6 +408,44 @@ export function QuickPadView() {
                       type="button"
                       className={`quickpad-list-item${isSelected ? " is-active" : ""}`}
                       onClick={() => void handleSelectPad(pad.id)}
+                      onContextMenu={(e) =>
+                        openContextMenu(
+                          e,
+                          [
+                            {
+                              id: "qp-open-rename",
+                              label: "Open & Rename",
+                              onSelect: async () => {
+                                await handleSelectPad(pad.id);
+                                window.setTimeout(() => {
+                                  titleInputRef.current?.focus();
+                                  titleInputRef.current?.select();
+                                }, 40);
+                              },
+                            },
+                            {
+                              id: "qp-duplicate",
+                              label: "Duplicate",
+                              onSelect: () => handleDuplicatePad(pad),
+                            },
+                            { id: "qp-sep", separator: true },
+                            {
+                              id: "qp-trash",
+                              label: "Move to Trash",
+                              danger: true,
+                              onSelect: () => handleTrashSpecificPad(pad),
+                            },
+                            {
+                              id: "qp-delete",
+                              label: "Delete Permanently",
+                              danger: true,
+                              confirmLabel: "Confirm Permanent Delete?",
+                              onSelect: () => handleDeletePermSpecificPad(pad),
+                            },
+                          ],
+                          pad.title,
+                        )
+                      }
                       aria-selected={isSelected}
                     >
                       <span className="quickpad-item-title">{pad.title}</span>
@@ -411,6 +516,7 @@ export function QuickPadView() {
                   </button>
                 )}
                 <input
+                  ref={titleInputRef}
                   type="text"
                   className="quickpad-title-input"
                   aria-label="Quick note title"
@@ -537,7 +643,60 @@ export function QuickPadView() {
               </span>
             </div>
 
-            <div className="quickpad-editor-wrap">
+            <div
+              className="quickpad-editor-wrap"
+              onContextMenu={(e) =>
+                openContextMenu(
+                  e,
+                  [
+                    {
+                      id: "qpe-task",
+                      label: "Toggle Task Checkbox",
+                      shortcut: "Ctrl+Enter",
+                      onSelect: () => editorRef.current?.toggleLineTask(),
+                    },
+                    {
+                      id: "qpe-h1",
+                      label: "Insert Heading (#)",
+                      onSelect: () => editorRef.current?.insertSyntax("# ", "", "Heading"),
+                    },
+                    {
+                      id: "qpe-h2",
+                      label: "Insert Subheading (##)",
+                      onSelect: () => editorRef.current?.insertSyntax("## ", "", "Section"),
+                    },
+                    {
+                      id: "qpe-bold",
+                      label: "Wrap Bold",
+                      onSelect: () => editorRef.current?.insertSyntax("**", "**", "bold"),
+                    },
+                    {
+                      id: "qpe-italic",
+                      label: "Wrap Italic",
+                      onSelect: () => editorRef.current?.insertSyntax("*", "*", "italic"),
+                    },
+                    {
+                      id: "qpe-code",
+                      label: "Wrap Code",
+                      onSelect: () => editorRef.current?.insertSyntax("`", "`", "code"),
+                    },
+                    {
+                      id: "qpe-hr",
+                      label: "Insert Divider (---)",
+                      onSelect: () => editorRef.current?.insertSyntax("\n---\n", "", ""),
+                    },
+                    { id: "qpe-sep", separator: true },
+                    {
+                      id: "qpe-save",
+                      label: "Save Now",
+                      shortcut: "Ctrl+S",
+                      onSelect: () => flushSave(),
+                    },
+                  ],
+                  "Quick Editor",
+                )
+              }
+            >
               <LiveMarkdownEditor
                 docKey={activePad.id}
                 value={markdownDraft}

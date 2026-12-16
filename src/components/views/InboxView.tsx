@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   entityArchive,
+  entityDeletePermanently,
   entityList,
+  entityTrash,
   entityUpdate,
   formatApiError,
   type Entity,
 } from "../../api/tauri";
+import { openContextMenu } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
 
@@ -14,6 +17,8 @@ export function InboxView() {
   const selectedEntityId = useUiStore((s) => s.selectedEntityId);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
+  const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const [items, setItems] = useState<Entity[]>([]);
@@ -81,6 +86,60 @@ export function InboxView() {
               key={item.id}
               className={`entity-row ${selectedEntityId === item.id ? "is-selected" : ""}`}
               style={{ borderLeftColor: `var(--entity-${item.type})` }}
+              onContextMenu={(e) =>
+                openContextMenu(
+                  e,
+                  [
+                    {
+                      id: "in-inspect",
+                      label: "Open in Inspector",
+                      onSelect: () => {
+                        setSelectedEntityId(item.id);
+                        setRightOpen(true);
+                      },
+                    },
+                    {
+                      id: "in-triage",
+                      label: item.type === "task" ? "Move to Todo" : "Activate",
+                      onSelect: () =>
+                        handleTriage(item, item.type === "task" ? "todo" : "active"),
+                    },
+                    {
+                      id: "in-graph",
+                      label: "Open in Focus Graph",
+                      onSelect: () =>
+                        pushFocusGraph(item.id, item.title, { x: 0, y: 0, zoom: 1 }),
+                    },
+                    { id: "in-sep", separator: true },
+                    {
+                      id: "in-archive",
+                      label: "Archive",
+                      onSelect: () => handleArchive(item),
+                    },
+                    {
+                      id: "in-trash",
+                      label: "Move to Trash",
+                      danger: true,
+                      onSelect: async () => {
+                        await entityTrash(item.id, item.revision);
+                        bumpDataVersion();
+                      },
+                    },
+                    {
+                      id: "in-delete",
+                      label: "Delete Permanently",
+                      danger: true,
+                      confirmLabel: "Confirm Permanent Delete?",
+                      onSelect: async () => {
+                        await entityDeletePermanently(item.id, item.revision);
+                        if (selectedEntityId === item.id) setSelectedEntityId(null);
+                        bumpDataVersion();
+                      },
+                    },
+                  ],
+                  item.title,
+                )
+              }
             >
               <div className="entity-row-main">
                 <button

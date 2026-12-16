@@ -55,7 +55,10 @@ jobs:
         run: |
           DEB_FILE="$(find target/release/bundle/deb -name '*.deb' | head -n 1)"
           test -n "$DEB_FILE"
-          dpkg-deb -c "$DEB_FILE" | grep -E '/usr/bin/(nei-desktop|nei-cli|nei)'
+          dpkg-deb -c "$DEB_FILE"
+          dpkg-deb -c "$DEB_FILE" | grep -E 'usr/bin/nei-desktop$'
+          dpkg-deb -c "$DEB_FILE" | grep -E 'usr/bin/nei-cli$'
+          dpkg-deb -c "$DEB_FILE" | grep -E 'usr/bin/nei$'
 
       - name: Stage Linux Debian & AppImage artifacts
         run: |

@@ -745,4 +745,21 @@ describe("GraphWorkspace and Live Inspector", () => {
     expect(screen.getByLabelText("Select graph board")).toHaveValue("default-global");
     expect(screen.getByTestId("graph-node-proj-1")).toBeInTheDocument();
   });
+
+  it("opens node context menu on right-click and executes Archive action", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const node = await screen.findByTestId("graph-node-proj-1");
+    fireEvent.contextMenu(node, { clientX: 180, clientY: 160 });
+
+    const menu = await screen.findByRole("menu", { name: "Internship paperwork" });
+    expect(within(menu).getByRole("menuitem", { name: "Open Focus Graph" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Hide on Board" })).toBeInTheDocument();
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Archive" }));
+    await waitFor(() => {
+      expect(mocked.entityArchive).toHaveBeenCalledWith("proj-1", 1);
+    });
+  });
 });

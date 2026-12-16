@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { formatApiError, timelineQuery, type TimelineItem } from "../../api/tauri";
+import {
+  entityArchive,
+  entityGet,
+  entityTrash,
+  formatApiError,
+  timelineQuery,
+  type TimelineItem,
+} from "../../api/tauri";
+import { openContextMenu } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
@@ -8,6 +16,9 @@ export function TimelineView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const selectedEntityId = useUiStore((s) => s.selectedEntityId);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
+  const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
+  const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const timelineFilters = useViewFiltersStore((s) => s.filters.timeline);
   const setTimelineFilters = useViewFiltersStore((s) => s.setTimelineFilters);
@@ -96,6 +107,48 @@ export function TimelineView() {
               key={item.id}
               className={`entity-row ${selectedEntityId === item.entity_id ? "is-selected" : ""}`}
               style={{ borderLeftColor: `var(--entity-${item.entity_type})` }}
+              onContextMenu={(e) =>
+                openContextMenu(
+                  e,
+                  [
+                    {
+                      id: "tl-inspect",
+                      label: "Open in Inspector",
+                      onSelect: () => {
+                        setSelectedEntityId(item.entity_id);
+                        setRightOpen(true);
+                      },
+                    },
+                    {
+                      id: "tl-graph",
+                      label: "Open in Focus Graph",
+                      onSelect: () =>
+                        pushFocusGraph(item.entity_id, item.title, { x: 0, y: 0, zoom: 1 }),
+                    },
+                    { id: "tl-sep", separator: true },
+                    {
+                      id: "tl-archive",
+                      label: "Archive",
+                      onSelect: async () => {
+                        const details = await entityGet(item.entity_id);
+                        await entityArchive(item.entity_id, details.revision);
+                        bumpDataVersion();
+                      },
+                    },
+                    {
+                      id: "tl-trash",
+                      label: "Move to Trash",
+                      danger: true,
+                      onSelect: async () => {
+                        const details = await entityGet(item.entity_id);
+                        await entityTrash(item.entity_id, details.revision);
+                        bumpDataVersion();
+                      },
+                    },
+                  ],
+                  item.title,
+                )
+              }
             >
               <div className="entity-row-main">
                 <button

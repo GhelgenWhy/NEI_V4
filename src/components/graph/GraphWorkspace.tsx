@@ -21,6 +21,7 @@ import {
   demoSeed,
   documentGet,
   documentSave,
+  entityActivate,
   entityArchive,
   entityCreate,
   entityDeactivate,
@@ -32,6 +33,7 @@ import {
   graphQuery,
   isEntityDeactivated,
   relationCreate,
+  relationDelete,
   workspaceCreate,
   workspaceDelete,
   workspaceGet,
@@ -47,6 +49,7 @@ import {
   type Workspace,
 } from "../../api/tauri";
 import { useAppearanceStore } from "../../state/appearanceStore";
+import { openContextMenu, type ContextMenuItem } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import {
   DEFAULT_GRAPH_FILTERS,
@@ -265,6 +268,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
     isSecondary ? s.setSecondaryWorkspaceId : s.setActiveWorkspaceId,
   );
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
   const pushFocusGraph = useUiStore((s) =>
     isSecondary ? s.pushSecondaryFocusGraph : s.pushFocusGraph,
   );
@@ -352,6 +356,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   const restoringViewportRef = useRef(false);
   const lastViewportBoardKeyRef = useRef<string | null>(null);
   const moveSaveTimerRef = useRef<number | null>(null);
+  const pendingCreatePosRef = useRef<{ x: number; y: number } | null>(null);
 
   const loadGraph = useCallback(async () => {
     setErrorMsg(null);
@@ -1004,14 +1009,18 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
 
       if (activeWorkspace) {
         const vp = rf.getViewport();
+        const customPos = pendingCreatePosRef.current;
+        pendingCreatePosRef.current = null;
         await workspaceSavePositions(activeWorkspace.id, [
           {
             entity_id: created.id,
-            x: Math.round((-vp.x + 280) / vp.zoom),
-            y: Math.round((-vp.y + 180) / vp.zoom),
+            x: customPos ? Math.round(customPos.x) : Math.round((-vp.x + 280) / vp.zoom),
+            y: customPos ? Math.round(customPos.y) : Math.round((-vp.y + 180) / vp.zoom),
             pinned: false,
           },
         ]);
+      } else {
+        pendingCreatePosRef.current = null;
       }
 
       setNewEntityTitle("");
@@ -1027,7 +1036,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
     }
   };
 
-  const handleCreateQuickNote = async () => {
+  const handleCreateQuickNote = async (customPos?: { x: number; y: number }) => {
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -1064,8 +1073,8 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         await workspaceSavePositions(activeWorkspace.id, [
           {
             entity_id: created.id,
-            x: Math.round((-vp.x + 260) / vp.zoom),
-            y: Math.round((-vp.y + 170) / vp.zoom),
+            x: customPos ? Math.round(customPos.x) : Math.round((-vp.x + 260) / vp.zoom),
+            y: customPos ? Math.round(customPos.y) : Math.round((-vp.y + 170) / vp.zoom),
             pinned: false,
           },
         ]);
@@ -1347,6 +1356,256 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   );
 
   const isManualBoard = !focusRootId && activeWorkspace?.mode === "manual";
+
+  const handleNodeContextMenu = (e: React.MouseEvent, node: NeiFlowNode) => {
+    const targets =
+      selectedNodeIds.length > 1 && selectedNodeIds.includes(node.id)
+        ? selectedNodeIds
+        : [node.id];
+    const isMulti = targets.length > 1;
+    if (!isMulti) {
+      setSelectedEntityId(node.id);
+    }
+
+    const ent = node.data.entity;
+    const isDeact = isEntityDeactivated(ent);
+    const isPinned = positionsMap.get(node.id)?.pinned ?? node.data.pinned ?? false;
+    const childCount = node.data.childCount ?? 0;
+    const items: ContextMenuItem[] = [];
+
+    if (!isMulti) {
+      items.push(
+        {
+          id: "focus",
+          label: "Open Focus Graph",
+          onSelect: () => pushFocusGraph(node.id, ent.title, rf.getViewport()),
+        },
+        {
+          id: "inspect",
+          label: "Open in Inspector",
+          onSelect: () => {
+            setSelectedEntityId(node.id);
+            setRightOpen(true);
+          },
+        },
+        {
+          id: "add-task",
+          label: "+ Add Child Task",
+          onSelect: () => {
+            setSelectedEntityId(node.id);
+            setNewEntityType("task");
+            setLinkToSelected(true);
+            pendingCreatePosRef.current = {
+              x: Math.round(node.position.x + 220),
+              y: Math.round(node.position.y + 90),
+            };
+            setCreateModalOpen(true);
+          },
+        },
+        {
+          id: "add-child",
+          label: "+ Add Child Entity",
+          onSelect: () => {
+            setSelectedEntityId(node.id);
+            setNewEntityType("note");
+            setLinkToSelected(true);
+            pendingCreatePosRef.current = {
+              x: Math.round(node.position.x + 220),
+              y: Math.round(node.position.y + 90),
+            };
+            setCreateModalOpen(true);
+          },
+        },
+        {
+          id: "toggle-pin",
+          label: isPinned ? "Unpin Position" : "Pin Position",
+          onSelect: async () => {
+            if (!activeWorkspace) return;
+            await workspaceSavePositions(activeWorkspace.id, [
+              {
+                entity_id: node.id,
+                x: Math.round(node.position.x),
+                y: Math.round(node.position.y),
+                pinned: !isPinned,
+              },
+            ]);
+            bumpDataVersion();
+          },
+        },
+      );
+      if (childCount > 0) {
+        items.push({
+          id: "toggle-collapse",
+          label: node.data.isCollapsed ? "Expand Group" : "Collapse Group",
+          onSelect: () => toggleGroupCollapse(node.id),
+        });
+      }
+      items.push({ id: "sep-1", separator: true });
+    }
+
+    items.push({
+      id: "hide-board",
+      label: isMulti ? `Hide ${targets.length} Selected` : "Hide on Board",
+      onSelect: () => handleBatchHide(targets),
+    });
+
+    if (isManualBoard && !isMulti && activeWorkspace) {
+      items.push({
+        id: "remove-manual",
+        label: "Remove from Board",
+        onSelect: async () => {
+          await workspaceRemovePosition(activeWorkspace.id, node.id);
+          setSelectedEntityId(null);
+          bumpDataVersion();
+        },
+      });
+    }
+
+    items.push(
+      { id: "sep-2", separator: true },
+      {
+        id: "toggle-deact",
+        label: !isMulti && isDeact ? "Activate" : isMulti ? `Deactivate (${targets.length})` : "Deactivate",
+        onSelect: () =>
+          runBatchEntityMutation(
+            targets,
+            !isMulti && isDeact ? "Activated" : "Deactivated",
+            (id, rev) => (!isMulti && isDeact ? entityActivate(id, rev) : entityDeactivate(id, rev)),
+          ),
+      },
+      {
+        id: "archive",
+        label: isMulti ? `Archive (${targets.length})` : "Archive",
+        onSelect: () =>
+          runBatchEntityMutation(targets, "Archived", (id, rev) => entityArchive(id, rev)),
+      },
+      {
+        id: "trash",
+        label: isMulti ? `Move to Trash (${targets.length})` : "Move to Trash",
+        danger: true,
+        onSelect: () =>
+          runBatchEntityMutation(targets, "Moved to Trash", (id, rev) => entityTrash(id, rev)),
+      },
+      {
+        id: "delete-perm",
+        label: isMulti ? `Delete Permanently (${targets.length})` : "Delete Permanently",
+        danger: true,
+        confirmLabel: isMulti
+          ? `Confirm Permanent Delete (${targets.length})?`
+          : "Confirm Permanent Delete?",
+        onSelect: () =>
+          runBatchEntityMutation(targets, "Deleted permanently", (id, rev) =>
+            entityDeletePermanently(id, rev),
+          ),
+      },
+    );
+
+    openContextMenu(
+      e,
+      items,
+      isMulti ? `${targets.length} selected nodes` : ent.title,
+    );
+  };
+
+  const handleEdgeContextMenu = (e: React.MouseEvent, edge: Edge) => {
+    const rel = rawRelations.find((r) => r.id === edge.id);
+    openContextMenu(
+      e,
+      [
+        {
+          id: "select-source",
+          label: "Select Source Node",
+          onSelect: () => setSelectedEntityId(edge.source),
+        },
+        {
+          id: "select-target",
+          label: "Select Target Node",
+          onSelect: () => setSelectedEntityId(edge.target),
+        },
+        { id: "sep-edge", separator: true },
+        {
+          id: "delete-rel",
+          label: "Delete Relation",
+          danger: true,
+          confirmLabel: "Confirm Delete Relation?",
+          onSelect: async () => {
+            await relationDelete(edge.id);
+            bumpDataVersion();
+            setToastMessage("Relation deleted");
+          },
+        },
+      ],
+      `Relation: ${rel?.type ?? String(edge.label ?? "link")}`,
+    );
+  };
+
+  const handlePaneContextMenu = (e: React.MouseEvent | MouseEvent) => {
+    const flowPos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const items: ContextMenuItem[] = [
+      {
+        id: "create-entity",
+        label: "+ Create Entity Here",
+        onSelect: () => {
+          pendingCreatePosRef.current = flowPos;
+          setLinkToSelected(false);
+          setCreateModalOpen(true);
+        },
+      },
+      {
+        id: "create-quick-note",
+        label: "+ Quick Note Here",
+        onSelect: () => handleCreateQuickNote(flowPos),
+      },
+    ];
+
+    if (isManualBoard) {
+      items.push({
+        id: "place-existing",
+        label: "+ Place Existing Entity",
+        onSelect: () => openAddExistingModal(),
+      });
+    }
+
+    items.push(
+      { id: "sep-pane", separator: true },
+      {
+        id: "auto-layout",
+        label: "Auto Layout",
+        disabled: busy || visibleNodes.length === 0,
+        onSelect: () => handleAutoLayout(),
+      },
+      {
+        id: "fit-view",
+        label: "Fit View",
+        onSelect: () => {
+          void rf.fitView({ duration: 200 });
+        },
+      },
+      {
+        id: "toggle-filters",
+        label: filterOpen ? "Hide Filters" : "Show Filters",
+        onSelect: () => setFilterOpen((o) => !o),
+      },
+    );
+
+    if (hiddenEntityIds.length > 0) {
+      items.push({
+        id: "show-hidden",
+        label: `Show All Hidden (${hiddenEntityIds.length})`,
+        onSelect: () => handleUnhideAll(),
+      });
+    }
+
+    if (focusRootId) {
+      items.push({
+        id: "exit-focus",
+        label: "Exit Focus",
+        onSelect: () => exitFocusGraph(),
+      });
+    }
+
+    openContextMenu(e, items, activeWorkspace?.name ?? "Graph Board");
+  };
   const activeSelectionIds = useMemo(() => {
     if (pendingDeleteIds && pendingDeleteIds.length > 0) return pendingDeleteIds;
     if (selectedNodeIds.length > 0) return selectedNodeIds;
@@ -1935,11 +2194,14 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
             setSelectedEntityId(null);
           }}
           onSelectionChange={handleSelectionChange}
+          onNodeContextMenu={handleNodeContextMenu}
+          onEdgeContextMenu={handleEdgeContextMenu}
+          onPaneContextMenu={handlePaneContextMenu}
           onNodeDragStop={handleNodeDragStop}
           onMoveEnd={handleMoveEnd}
           onConnect={handleConnect}
           selectionOnDrag={!spacePanHeld}
-          panOnDrag={spacePanHeld ? [0, 1, 2] : [1, 2]}
+          panOnDrag={spacePanHeld ? [0, 1] : [1]}
           selectionMode={SelectionMode.Partial}
           multiSelectionKeyCode="Shift"
           zoomActivationKeyCode="Control"

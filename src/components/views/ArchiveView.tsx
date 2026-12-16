@@ -11,6 +11,7 @@ import {
   isEntityTrashed,
   type Entity,
 } from "../../api/tauri";
+import { openContextMenu, type ContextMenuItem } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
@@ -18,6 +19,7 @@ import { EntityTypeBadge } from "../EntityTypeBadge";
 export function ArchiveView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const tab = useViewFiltersStore((s) => s.filters.archiveTab);
@@ -230,6 +232,63 @@ export function ArchiveView() {
               key={item.id}
               className="entity-row"
               style={{ borderLeftColor: `var(--entity-${item.type})` }}
+              onContextMenu={(e) => {
+                const items: ContextMenuItem[] = [];
+                if (tab === "archived") {
+                  items.push(
+                    {
+                      id: "ar-unarchive",
+                      label: "Unarchive",
+                      onSelect: () => handleRestoreArchived(item),
+                    },
+                    {
+                      id: "ar-trash",
+                      label: "Move to Trash",
+                      danger: true,
+                      onSelect: () => handleMoveToTrash(item),
+                    },
+                  );
+                } else if (tab === "trash") {
+                  items.push({
+                    id: "ar-restore-trash",
+                    label: "Restore from Trash",
+                    onSelect: () => handleRestoreTrash(item),
+                  });
+                } else {
+                  items.push(
+                    {
+                      id: "ar-activate",
+                      label: "Activate",
+                      onSelect: () => handleActivate(item),
+                    },
+                    {
+                      id: "ar-trash",
+                      label: "Move to Trash",
+                      danger: true,
+                      onSelect: () => handleMoveToTrash(item),
+                    },
+                  );
+                }
+                items.push(
+                  {
+                    id: "ar-inspect",
+                    label: "Open in Inspector",
+                    onSelect: () => {
+                      setSelectedEntityId(item.id);
+                      setRightOpen(true);
+                    },
+                  },
+                  { id: "ar-sep", separator: true },
+                  {
+                    id: "ar-delete",
+                    label: "Delete Permanently",
+                    danger: true,
+                    confirmLabel: "Confirm Permanent Delete?",
+                    onSelect: () => handleDeletePermanent(item),
+                  },
+                );
+                openContextMenu(e, items, item.title);
+              }}
             >
               <div className="entity-row-main">
                 <button

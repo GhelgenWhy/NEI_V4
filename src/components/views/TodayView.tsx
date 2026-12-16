@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  entityArchive,
+  entityDeletePermanently,
+  entityTrash,
+  entityUpdate,
   formatApiError,
   settingSet,
   taskTransition,
@@ -8,6 +12,7 @@ import {
   type TaskStatus,
   type TodaySummary,
 } from "../../api/tauri";
+import { openContextMenu, type ContextMenuItem } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore, type TodayFilter } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
@@ -26,6 +31,7 @@ export function TodayView() {
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const setActiveSection = useUiStore((s) => s.setActiveSection);
   const setQuickCaptureOpen = useUiStore((s) => s.setQuickCaptureOpen);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
   const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
@@ -81,12 +87,96 @@ export function TodayView() {
     const isFocused = summary?.focus_tasks.some((f) => f.entity.id === item.entity.id) ?? false;
     const isSelected = selectedEntityId === item.entity.id;
 
+    const openTaskMenu = (e: React.MouseEvent) => {
+      const ent = item.entity;
+      const items: ContextMenuItem[] = [];
+      if (ent.status !== "in_progress" && ent.status !== "done") {
+        items.push({
+          id: "t-start",
+          label: "Start (In Progress)",
+          onSelect: () => handleTransition(item, "in_progress"),
+        });
+      }
+      if (ent.status !== "done") {
+        items.push({
+          id: "t-done",
+          label: "Mark Done",
+          onSelect: () => handleTransition(item, "done"),
+        });
+      }
+      if (ent.status === "done" || ent.status === "waiting") {
+        items.push({
+          id: "t-reopen",
+          label: "Reopen (Todo)",
+          onSelect: () => handleTransition(item, "todo"),
+        });
+      }
+      if (ent.status !== "waiting" && ent.status !== "done") {
+        items.push({
+          id: "t-wait",
+          label: "Set Waiting",
+          onSelect: () => handleTransition(item, "waiting"),
+        });
+      }
+      items.push(
+        {
+          id: "t-focus",
+          label: isFocused ? "Remove from Focus" : "Pin to Focus",
+          onSelect: () => toggleFocus(ent.id),
+        },
+        {
+          id: "t-inspect",
+          label: "Open in Inspector",
+          onSelect: () => {
+            setSelectedEntityId(ent.id);
+            setRightOpen(true);
+          },
+        },
+        {
+          id: "t-graph",
+          label: "Open in Focus Graph",
+          onSelect: () => pushFocusGraph(ent.id, ent.title, { x: 0, y: 0, zoom: 1 }),
+        },
+        { id: "t-sep", separator: true },
+        {
+          id: "t-archive",
+          label: "Archive",
+          onSelect: async () => {
+            await entityArchive(ent.id, ent.revision);
+            bumpDataVersion();
+          },
+        },
+        {
+          id: "t-trash",
+          label: "Move to Trash",
+          danger: true,
+          onSelect: async () => {
+            await entityTrash(ent.id, ent.revision);
+            bumpDataVersion();
+          },
+        },
+        {
+          id: "t-delete",
+          label: "Delete Permanently",
+          danger: true,
+          confirmLabel: "Confirm Permanent Delete?",
+          onSelect: async () => {
+            await entityDeletePermanently(ent.id, ent.revision);
+            if (selectedEntityId === ent.id) setSelectedEntityId(null);
+            bumpDataVersion();
+          },
+        },
+      );
+      openContextMenu(e, items, ent.title);
+    };
+
     return (
       <li
         key={item.entity.id}
         className={`entity-row ${isSelected ? "is-selected" : ""}`}
         style={{ borderLeftColor: `var(--entity-${item.entity.type})` }}
         data-testid={`today-task-${item.entity.id}`}
+        onContextMenu={openTaskMenu}
       >
         <div className="entity-row-main">
           <button
@@ -348,6 +438,52 @@ export function TodayView() {
                 key={item.id}
                 className="entity-row"
                 style={{ borderLeftColor: `var(--entity-${item.type})` }}
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    [
+                      {
+                        id: "ti-todo",
+                        label: item.type === "task" ? "Move to Todo" : "Activate",
+                        onSelect: async () => {
+                          await entityUpdate(
+                            item.id,
+                            { status: item.type === "task" ? "todo" : "active" },
+                            item.revision,
+                          );
+                          bumpDataVersion();
+                        },
+                      },
+                      {
+                        id: "ti-inspect",
+                        label: "Open in Inspector",
+                        onSelect: () => {
+                          setSelectedEntityId(item.id);
+                          setRightOpen(true);
+                        },
+                      },
+                      { id: "ti-sep", separator: true },
+                      {
+                        id: "ti-archive",
+                        label: "Archive",
+                        onSelect: async () => {
+                          await entityArchive(item.id, item.revision);
+                          bumpDataVersion();
+                        },
+                      },
+                      {
+                        id: "ti-trash",
+                        label: "Move to Trash",
+                        danger: true,
+                        onSelect: async () => {
+                          await entityTrash(item.id, item.revision);
+                          bumpDataVersion();
+                        },
+                      },
+                    ],
+                    item.title,
+                  )
+                }
               >
                 <div className="entity-row-main">
                   <button

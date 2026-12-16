@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   documentGet,
   documentSave,
+  entityArchive,
   entityCreate,
+  entityDeletePermanently,
   entityList,
+  entityTrash,
   entityUpdate,
   formatApiError,
   habitListOccurrences,
@@ -20,6 +23,7 @@ import {
   type SkillLevel,
   type SkillOverviewItem,
 } from "../../api/tauri";
+import { openContextMenu, type ContextMenuItem } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityLifecycleActions } from "../EntityLifecycleActions";
@@ -72,6 +76,7 @@ export function SkillsView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
   const setRightOpen = useUiStore((s) => s.setRightOpen);
+  const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const tab = useViewFiltersStore((s) => s.filters.skillsTab);
@@ -125,6 +130,63 @@ export function SkillsView() {
   const inspectEntity = (id: string) => {
     setSelectedEntityId(id);
     setRightOpen(true);
+  };
+
+  const openEntityRowContextMenu = (
+    e: React.MouseEvent,
+    ent: Entity,
+    extraItems: ContextMenuItem[] = [],
+  ) => {
+    const items: ContextMenuItem[] = [
+      ...extraItems,
+      {
+        id: "kb-inspect",
+        label: "Open in Inspector",
+        onSelect: () => inspectEntity(ent.id),
+      },
+      {
+        id: "kb-edit-inline",
+        label: "Edit Inline",
+        onSelect: () => openInlineEdit(ent),
+      },
+      {
+        id: "kb-graph",
+        label: "Open in Focus Graph",
+        onSelect: () => pushFocusGraph(ent.id, ent.title, { x: 0, y: 0, zoom: 1 }),
+      },
+      { id: "kb-sep", separator: true },
+      {
+        id: "kb-archive",
+        label: "Archive",
+        onSelect: async () => {
+          await entityArchive(ent.id, ent.revision);
+          if (editingEntityRef.current?.id === ent.id) setEditingEntity(null);
+          bumpDataVersion();
+        },
+      },
+      {
+        id: "kb-trash",
+        label: "Move to Trash",
+        danger: true,
+        onSelect: async () => {
+          await entityTrash(ent.id, ent.revision);
+          if (editingEntityRef.current?.id === ent.id) setEditingEntity(null);
+          bumpDataVersion();
+        },
+      },
+      {
+        id: "kb-delete",
+        label: "Delete Permanently",
+        danger: true,
+        confirmLabel: "Confirm Permanent Delete?",
+        onSelect: async () => {
+          await entityDeletePermanently(ent.id, ent.revision);
+          if (editingEntityRef.current?.id === ent.id) setEditingEntity(null);
+          bumpDataVersion();
+        },
+      },
+    ];
+    openContextMenu(e, items, ent.title);
   };
 
   const openInlineEdit = async (ent: Entity) => {
@@ -436,7 +498,12 @@ export function SkillsView() {
             <p className="workspace-meta">No skills recorded yet.</p>
           ) : (
             skills.map((item) => (
-              <li key={item.skill.id} className="entity-row" style={{ flexWrap: "wrap" }}>
+              <li
+                key={item.skill.id}
+                className="entity-row"
+                style={{ flexWrap: "wrap" }}
+                onContextMenu={(e) => openEntityRowContextMenu(e, item.skill)}
+              >
                 <div className="entity-row-main">
                   <button
                     type="button"
@@ -507,7 +574,23 @@ export function SkillsView() {
             habits.map((habit) => {
               const logs = habitLogs[habit.id] ?? [];
               return (
-                <li key={habit.id} className="entity-row" style={{ flexWrap: "wrap" }}>
+                <li
+                  key={habit.id}
+                  className="entity-row"
+                  style={{ flexWrap: "wrap" }}
+                  onContextMenu={(e) =>
+                    openEntityRowContextMenu(e, habit, [
+                      {
+                        id: "hb-done",
+                        label: "Log Done Today",
+                        onSelect: async () => {
+                          await habitRecordOccurrence(habit.id, todayDateStr(), "done");
+                          bumpDataVersion();
+                        },
+                      },
+                    ])
+                  }
+                >
                   <div className="entity-row-main">
                     <button
                       type="button"
@@ -580,7 +663,12 @@ export function SkillsView() {
                   : "";
               const latest = vals[vals.length - 1];
               return (
-                <li key={metric.id} className="entity-row" style={{ flexWrap: "wrap" }}>
+                <li
+                  key={metric.id}
+                  className="entity-row"
+                  style={{ flexWrap: "wrap" }}
+                  onContextMenu={(e) => openEntityRowContextMenu(e, metric)}
+                >
                   <div className="entity-row-main">
                     <button
                       type="button"
@@ -672,7 +760,12 @@ export function SkillsView() {
 
           <ul className="entity-list">
             {decisions.map((item) => (
-              <li key={item.id} className="entity-row" style={{ flexWrap: "wrap" }}>
+              <li
+                key={item.id}
+                className="entity-row"
+                style={{ flexWrap: "wrap" }}
+                onContextMenu={(e) => openEntityRowContextMenu(e, item)}
+              >
                 <div className="entity-row-main">
                   <button
                     type="button"
@@ -731,7 +824,12 @@ export function SkillsView() {
             <p className="workspace-meta">No contacts or resources recorded yet.</p>
           ) : (
             peopleAndResources.map((item) => (
-              <li key={item.id} className="entity-row" style={{ flexWrap: "wrap" }}>
+              <li
+                key={item.id}
+                className="entity-row"
+                style={{ flexWrap: "wrap" }}
+                onContextMenu={(e) => openEntityRowContextMenu(e, item)}
+              >
                 <div className="entity-row-main">
                   <button
                     type="button"

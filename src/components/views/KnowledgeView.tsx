@@ -18,6 +18,7 @@ import {
   backlinksList,
   documentGet,
   documentSave,
+  entityActivate,
   entityArchive,
   entityCreate,
   entityDeactivate,
@@ -26,6 +27,7 @@ import {
   entityTrash,
   entityUpdate,
   formatApiError,
+  isEntityDeactivated,
   isTauriRuntime,
   obsidianImportCommit,
   obsidianImportPreview,
@@ -40,6 +42,7 @@ import {
   type ImportReport,
   type SearchResult,
 } from "../../api/tauri";
+import { openContextMenu } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityLifecycleActions } from "../EntityLifecycleActions";
@@ -82,6 +85,9 @@ export function KnowledgeView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
   const selectedEntityId = useUiStore((s) => s.selectedEntityId);
   const setSelectedEntityId = useUiStore((s) => s.setSelectedEntityId);
+  const pushFocusGraph = useUiStore((s) => s.pushFocusGraph);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
+  const setToastMessage = useUiStore((s) => s.setToastMessage);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
 
   const kFilters = useViewFiltersStore((s) => s.filters.knowledge);
@@ -601,6 +607,29 @@ export function KnowledgeView() {
         <div
           className={`folder-node-row ${isCurrentFolder ? "is-active" : ""}`}
           style={{ paddingLeft: `${6 + depth * 12}px` }}
+          onContextMenu={(e) =>
+            openContextMenu(
+              e,
+              [
+                {
+                  id: "kf-new-note",
+                  label: "+ New Note in Folder",
+                  onSelect: () => handleNewNoteInFolder(node.path),
+                },
+                {
+                  id: "kf-toggle",
+                  label: isExpanded ? "Collapse Folder" : "Expand Folder",
+                  onSelect: () => toggleFolderExpanded(node.path),
+                },
+                {
+                  id: "kf-select",
+                  label: "Select Folder",
+                  onSelect: () => setActiveFolder(node.path),
+                },
+              ],
+              node.path,
+            )
+          }
         >
           <button
             type="button"
@@ -641,6 +670,106 @@ export function KnowledgeView() {
                   key={item.id}
                   className={`file-node-row ${isActive ? "is-active" : ""}`}
                   style={{ paddingLeft: `${18 + depth * 12}px` }}
+                  onContextMenu={(e) => {
+                    const isDeact = isEntityDeactivated(item);
+                    openContextMenu(
+                      e,
+                      [
+                        {
+                          id: "kn-edit",
+                          label: "Open & Edit",
+                          onSelect: () => setSelectedEntityId(item.id),
+                        },
+                        {
+                          id: "kn-inspect",
+                          label: "Open in Inspector",
+                          onSelect: () => {
+                            setSelectedEntityId(item.id);
+                            setRightOpen(true);
+                          },
+                        },
+                        {
+                          id: "kn-graph",
+                          label: "Open in Focus Graph",
+                          onSelect: () =>
+                            pushFocusGraph(item.id, item.title, { x: 0, y: 0, zoom: 1 }),
+                        },
+                        {
+                          id: "kn-copy-wiki",
+                          label: "Copy [[Wikilink]]",
+                          onSelect: async () => {
+                            try {
+                              await navigator.clipboard?.writeText(`[[${item.title}]]`);
+                              setToastMessage(`Copied [[${item.title}]]`);
+                            } catch {
+                              setToastMessage(`[[${item.title}]]`);
+                            }
+                          },
+                        },
+                        {
+                          id: "kn-duplicate",
+                          label: "Duplicate Note",
+                          onSelect: async () => {
+                            const rec = await documentGet(item.id);
+                            const copy = await entityCreate({
+                              type: item.type,
+                              title: `${item.title} (copy)`,
+                              description: item.description || undefined,
+                              status: item.status,
+                              properties_json: item.properties_json,
+                              markdown: rec.markdown,
+                            });
+                            setSelectedEntityId(copy.id);
+                            bumpDataVersion();
+                          },
+                        },
+                        { id: "kn-sep", separator: true },
+                        {
+                          id: "kn-deact",
+                          label: isDeact ? "Activate" : "Deactivate",
+                          onSelect: async () => {
+                            if (isDeact) {
+                              await entityActivate(item.id, item.revision);
+                            } else {
+                              await entityDeactivate(item.id, item.revision);
+                            }
+                            bumpDataVersion();
+                          },
+                        },
+                        {
+                          id: "kn-archive",
+                          label: "Archive",
+                          onSelect: async () => {
+                            await entityArchive(item.id, item.revision);
+                            if (selectedEntityId === item.id) setSelectedEntityId(null);
+                            bumpDataVersion();
+                          },
+                        },
+                        {
+                          id: "kn-trash",
+                          label: "Move to Trash",
+                          danger: true,
+                          onSelect: async () => {
+                            await entityTrash(item.id, item.revision);
+                            if (selectedEntityId === item.id) setSelectedEntityId(null);
+                            bumpDataVersion();
+                          },
+                        },
+                        {
+                          id: "kn-delete",
+                          label: "Delete Permanently",
+                          danger: true,
+                          confirmLabel: "Confirm Permanent Delete?",
+                          onSelect: async () => {
+                            await entityDeletePermanently(item.id, item.revision);
+                            if (selectedEntityId === item.id) setSelectedEntityId(null);
+                            bumpDataVersion();
+                          },
+                        },
+                      ],
+                      item.title,
+                    );
+                  }}
                 >
                   {selectMode && (
                     <input

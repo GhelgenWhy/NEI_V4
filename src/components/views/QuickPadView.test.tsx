@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QuickPadView } from "./QuickPadView";
+import { ContextMenu } from "../ContextMenu";
 import { useUiStore } from "../../state/uiStore";
 import * as tauriApi from "../../api/tauri";
 
@@ -130,6 +131,25 @@ describe("QuickPadView live Markdown scratchpad", () => {
     await user.click(screen.getByRole("button", { name: /Trash/i }));
     await waitFor(() => {
       expect(mocked.entityTrash).toHaveBeenCalled();
+    });
+  });
+
+  it("opens context menu on right-clicking a quick note item and moves it to Trash", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <QuickPadView />
+        <ContextMenu />
+      </>,
+    );
+
+    const padBtn = await screen.findByRole("button", { name: /Daily Scratchpad/i });
+    fireEvent.contextMenu(padBtn, { clientX: 90, clientY: 140 });
+
+    const menu = await screen.findByRole("menu", { name: "Daily Scratchpad" });
+    await user.click(menu.querySelector('[role="menuitem"]:nth-last-child(2)') as HTMLElement);
+    await waitFor(() => {
+      expect(mocked.entityTrash).toHaveBeenCalledWith("qp-1", 1);
     });
   });
 });
