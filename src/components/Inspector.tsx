@@ -30,6 +30,7 @@ import {
 import { PanelRightClose } from "lucide-react";
 import { useUiStore } from "../state/uiStore";
 import { EntityLifecycleActions } from "./EntityLifecycleActions";
+import { isPureCanvasVisual, isStatelessEntityType } from "./graph/canvasVisuals";
 import { EntityTypeBadge } from "./EntityTypeBadge";
 import { sanitizeMarkdownHtml } from "./MarkdownEditor";
 
@@ -428,6 +429,35 @@ export function Inspector() {
         : GENERIC_STATUSES;
 
   const entityNameById = new Map(allEntities.map((e) => [e.id, e.title]));
+  const entityById = new Map(allEntities.map((e) => [e.id, e]));
+
+  const childRollup = (() => {
+    const kids = relations
+      .filter((r) => r.type === "contains" && r.source_id === details.id)
+      .map((r) => entityById.get(r.target_id))
+      .filter(
+        (e): e is Entity =>
+          Boolean(e) &&
+          !e!.archived_at &&
+          e!.properties_json?.deactivated !== true &&
+          e!.properties_json?.trashed !== true &&
+          !isPureCanvasVisual(e!) &&
+          (e!.type === "task" || e!.type === "project" || e!.type === "goal" || e!.type === "habit"),
+      );
+    if (kids.length === 0) return null;
+    const done = kids.filter((k) => k.status === "done" || k.status === "completed" || k.status === "cancelled").length;
+    const inProgress = kids.filter((k) => k.status === "in_progress").length;
+    const waiting = kids.filter((k) => k.status === "waiting" || k.status === "on_hold").length;
+    const derived =
+      done === kids.length
+        ? "completed"
+        : inProgress > 0
+          ? "in_progress"
+          : waiting === kids.length
+            ? "waiting"
+            : "ready";
+    return { total: kids.length, done, inProgress, waiting, derived };
+  })();
 
   const handleTogglePin = async () => {
     try {
@@ -565,7 +595,7 @@ export function Inspector() {
 
         <div className="inspector-section">
           <label className="inspector-label" htmlFor="insp-type">
-            Type / Status
+            {isStatelessEntityType(entityType) ? "Type" : "Type / Status"}
           </label>
           <div className="inspector-row">
             <select
@@ -576,11 +606,13 @@ export function Inspector() {
                 const nextType = e.target.value as EntityType;
                 setEntityType(nextType);
                 const nextStatus =
-                  nextType === "task" && !TASK_STATUSES.includes(status as TaskStatus)
-                    ? "todo"
-                    : nextType === "project" && !PROJECT_STATUSES.includes(status)
-                      ? "active"
-                      : status;
+                  nextType === "log"
+                    ? "recorded"
+                    : nextType === "task" && !TASK_STATUSES.includes(status as TaskStatus)
+                      ? "todo"
+                      : nextType === "project" && !PROJECT_STATUSES.includes(status)
+                        ? "active"
+                        : status;
                 setStatus(nextStatus);
                 void persistDraftChanges({ entityType: nextType, status: nextStatus });
               }}
@@ -592,23 +624,36 @@ export function Inspector() {
                 </option>
               ))}
             </select>
-            <select
-              className="inspector-select"
-              value={status}
-              onChange={(e) => {
-                const nextStatus = e.target.value;
-                setStatus(nextStatus);
-                void persistDraftChanges({ status: nextStatus });
-              }}
-              aria-label="Entity status"
-            >
-              {statusOptions.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
+            {isStatelessEntityType(entityType) ? (
+              <span className="workspace-meta" style={{ alignSelf: "center" }}>
+                Factual record (no status)
+              </span>
+            ) : (
+              <select
+                className="inspector-select"
+                value={status}
+                onChange={(e) => {
+                  const nextStatus = e.target.value;
+                  setStatus(nextStatus);
+                  void persistDraftChanges({ status: nextStatus });
+                }}
+                aria-label="Entity status"
+              >
+                {statusOptions.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
+          {childRollup && (
+            <div className="workspace-meta" style={{ marginTop: 6 }}>
+              Children rollup: <strong>{childRollup.derived}</strong> ({childRollup.done}/{childRollup.total} done
+              {childRollup.inProgress > 0 ? ` · ${childRollup.inProgress} active` : ""}
+              {childRollup.waiting > 0 ? ` · ${childRollup.waiting} waiting` : ""})
+            </div>
+          )}
         </div>
 
         <div className="inspector-section">

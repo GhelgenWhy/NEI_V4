@@ -71,6 +71,7 @@ impl EntityType {
             Self::Task => "todo",
             Self::Project => "active",
             Self::Note => "inbox",
+            Self::Log => "recorded",
             _ => "active",
         }
     }
@@ -87,6 +88,8 @@ impl EntityType {
             }
             _ => {
                 const ALLOWED: &[&str] = &[
+                    "",
+                    "recorded",
                     "inbox",
                     "active",
                     "on_hold",
@@ -472,12 +475,25 @@ pub struct GraphQueryInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChildRollup {
+    pub total: usize,
+    pub done: usize,
+    pub in_progress: usize,
+    pub waiting: usize,
+    pub blocked: usize,
+    pub ready: usize,
+    pub derived_status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphNode {
     pub entity: Entity,
     pub open_task_count: usize,
     pub availability: Option<TaskAvailability>,
     #[serde(default)]
     pub document_markdown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_rollup: Option<ChildRollup>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

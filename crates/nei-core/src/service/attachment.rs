@@ -200,3 +200,43 @@ pub fn resolve_attachment_path(vault: &Vault, relative_path: &str) -> DomainResu
     }
     Ok(canonical)
 }
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub fn read_attachment_data_url(
+    vault: &Vault,
+    relative_path: &str,
+    mime: &str,
+) -> DomainResult<String> {
+    let path = resolve_attachment_path(vault, relative_path)?;
+    let bytes = fs::read(path)?;
+    let safe_mime = if mime.trim().is_empty() {
+        guess_mime(Path::new(relative_path))
+    } else {
+        mime.trim().to_string()
+    };
+    let encoded = encode_base64(&bytes);
+    Ok(format!("data:{safe_mime};base64,{encoded}"))
+}

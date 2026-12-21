@@ -103,11 +103,22 @@ export interface Relation {
   created_at: string;
 }
 
+export interface ChildRollup {
+  total: number;
+  done: number;
+  in_progress: number;
+  waiting: number;
+  blocked: number;
+  ready: number;
+  derived_status: string;
+}
+
 export interface GraphNodeDto {
   entity: Entity;
   open_task_count: number;
   availability: TaskAvailability | null;
   document_markdown?: string | null;
+  child_rollup?: ChildRollup | null;
 }
 
 export interface GraphQueryInput {
@@ -887,6 +898,32 @@ export async function metricListValues(
 export async function reviewsDue(): Promise<ReviewDueItem[]> {
   requireTauri();
   return invoke<ReviewDueItem[]>("reviews_due");
+}
+
+export async function attachmentAddBytes(
+  entityId: string,
+  originalName: string,
+  mime: string,
+  bytes: number[],
+): Promise<AttachmentRecord> {
+  requireTauri();
+  return invoke<AttachmentRecord>("attachment_add_bytes", {
+    entityId,
+    originalName,
+    mime,
+    bytes,
+  });
+}
+
+export async function attachmentReadDataUrl(
+  relativePath: string,
+  mime: string,
+): Promise<string> {
+  requireTauri();
+  return invoke<string>("attachment_read_data_url", {
+    relativePath,
+    mime,
+  });
 }
 
 export async function backupCreateVerified(backupDir: string): Promise<BackupManifest> {

@@ -7,8 +7,8 @@ use serde_json::Value;
 use crate::db::Vault;
 use crate::error::DomainResult;
 use crate::model::{
-    Entity, EntityFilter, EntityType, GraphNode, GraphQueryInput, GraphQueryResult, Relation,
-    RelationType,
+    ChildRollup, Entity, EntityFilter, EntityType, GraphNode, GraphQueryInput, GraphQueryResult,
+    Relation, RelationType, TaskAvailabilityState,
 };
 use crate::service::entity::{fetch_entity_conn, list_entities_conn};
 use crate::service::task_engine::compute_task_availability_conn;
@@ -154,11 +154,14 @@ pub fn query_graph(
             None
         };
 
+        let child_rollup = compute_child_rollup(&conn, &ent.id, now)?;
+
         nodes.push(GraphNode {
             entity: ent,
             open_task_count,
             availability,
             document_markdown,
+            child_rollup,
         });
     }
 
@@ -220,6 +223,109 @@ fn count_open_child_tasks(conn: &Connection, parent_id: &str) -> DomainResult<us
         |row| row.get(0),
     )?;
     Ok(count.max(0) as usize)
+}
+
+fn compute_child_rollup(
+    conn: &Connection,
+    parent_id: &str,
+    now: DateTime<Utc>,
+) -> DomainResult<Option<ChildRollup>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT e.id, e.type, e.status, e.properties_json
+         FROM relations r
+         INNER JOIN entities e ON e.id = r.target_id
+         WHERE r.source_id = ?1
+           AND r.type = 'contains'
+           AND e.archived_at IS NULL
+           AND e.type IN ('task', 'project', 'goal', 'habit')",
+    )?;
+    let rows = stmt.query_map([parent_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+
+    let mut total = 0usize;
+    let mut done = 0usize;
+    let mut in_progress = 0usize;
+    let mut waiting = 0usize;
+    let mut blocked = 0usize;
+    let mut ready = 0usize;
+
+    for r in rows {
+        let (child_id, type_str, status, props_str) = r?;
+        let props: Value = serde_json::from_str(&props_str).unwrap_or(Value::Null);
+        if props.get("deactivated") == Some(&Value::Bool(true))
+            || props.get("trashed") == Some(&Value::Bool(true))
+            || props.get("canvas_kind").is_some()
+        {
+            continue;
+        }
+
+        total += 1;
+        if type_str == "task" {
+            if matches!(status.as_str(), "done" | "cancelled") {
+                done += 1;
+            } else if status == "in_progress" {
+                in_progress += 1;
+            } else if let Ok(details) = fetch_entity_conn(conn, &child_id) {
+                let avail = compute_task_availability_conn(conn, &details, now)?;
+                match avail.state {
+                    TaskAvailabilityState::Done | TaskAvailabilityState::Cancelled => done += 1,
+                    TaskAvailabilityState::Blocked => blocked += 1,
+                    TaskAvailabilityState::Waiting => waiting += 1,
+                    _ => ready += 1,
+                }
+            } else {
+                ready += 1;
+            }
+        } else if matches!(status.as_str(), "completed" | "done" | "cancelled") {
+            done += 1;
+        } else if matches!(status.as_str(), "waiting" | "on_hold") {
+            waiting += 1;
+        } else if status == "active" {
+            let grand_open = count_open_child_tasks(conn, &child_id)?;
+            if grand_open > 0 {
+                in_progress += 1;
+            } else {
+                ready += 1;
+            }
+        } else {
+            ready += 1;
+        }
+    }
+
+    if total == 0 {
+        return Ok(None);
+    }
+
+    let derived_status = if done == total {
+        "completed"
+    } else if in_progress > 0 {
+        "in_progress"
+    } else if ready > 0 {
+        "ready"
+    } else if waiting > 0 {
+        "waiting"
+    } else if blocked > 0 {
+        "blocked"
+    } else {
+        "active"
+    }
+    .to_string();
+
+    Ok(Some(ChildRollup {
+        total,
+        done,
+        in_progress,
+        waiting,
+        blocked,
+        ready,
+        derived_status,
+    }))
 }
 
 fn fetch_edges_between(

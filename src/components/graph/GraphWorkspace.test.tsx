@@ -12,6 +12,8 @@ vi.mock("../../api/tauri", async () => {
   return {
     ...actual,
     getVaultStatus: vi.fn(),
+    attachmentAddBytes: vi.fn(),
+    attachmentReadDataUrl: vi.fn(),
     documentGet: vi.fn(),
     documentSave: vi.fn(),
     workspaceList: vi.fn(),
@@ -761,5 +763,90 @@ describe("GraphWorkspace and Live Inspector", () => {
     await waitFor(() => {
       expect(mocked.entityArchive).toHaveBeenCalledWith("proj-1", 1);
     });
+  });
+
+  it("renders stateless logs without status badge and derives parent state from child_rollup", async () => {
+    const logEntity: tauriApi.Entity = {
+      id: "log-1",
+      type: "log",
+      title: "Build record",
+      description: "Compiled cleanly",
+      status: "recorded",
+      priority: null,
+      properties_json: {},
+      created_at: "2026-12-21T00:00:00Z",
+      updated_at: "2026-12-21T00:00:00Z",
+      archived_at: null,
+      revision: 1,
+    };
+
+    mocked.graphQuery.mockResolvedValue({
+      nodes: [
+        {
+          entity: sampleProject,
+          open_task_count: 1,
+          availability: null,
+          child_rollup: {
+            total: 3,
+            done: 2,
+            in_progress: 1,
+            waiting: 0,
+            blocked: 0,
+            ready: 0,
+            derived_status: "in_progress",
+          },
+        },
+        {
+          entity: logEntity,
+          open_task_count: 0,
+          availability: null,
+        },
+      ],
+      edges: [],
+      truncated: false,
+    });
+
+    render(<App />);
+
+    const projNode = await screen.findByTestId("graph-node-proj-1");
+    expect(within(projNode).getByText("in_progress")).toBeInTheDocument();
+    expect(within(projNode).getByText("2/3 done")).toBeInTheDocument();
+
+    const logNode = await screen.findByTestId("graph-node-log-1");
+    expect(logNode.querySelector(".nei-node-status")).toBeNull();
+  });
+
+  it("supports Copy/Cut/Paste via context menu and opens the Freeform Canvas Tools dock", async () => {
+    const user = userEvent.setup();
+    mocked.entityGet.mockResolvedValue({ ...sampleProject, task_details: null });
+    mocked.entityCreate.mockResolvedValue({
+      ...sampleProject,
+      id: "proj-copy",
+      title: "Internship paperwork (copy)",
+      task_details: null,
+    });
+
+    render(<App />);
+
+    const node = await screen.findByTestId("graph-node-proj-1");
+    fireEvent.contextMenu(node, { clientX: 160, clientY: 160 });
+    const menu = await screen.findByRole("menu", { name: "Internship paperwork" });
+    await user.click(within(menu).getByRole("menuitem", { name: /Copy Card/i }));
+
+    await user.keyboard("{Control>}v{/Control}");
+    await waitFor(() => {
+      expect(mocked.entityCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Internship paperwork (copy)" }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Canvas Tools" }));
+    const dock = await screen.findByRole("toolbar", { name: "Freeform canvas tools" });
+    expect(within(dock).getByRole("button", { name: "+ Sticky" })).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "+ Rect" })).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "+ Ellipse" })).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "+ Diamond" })).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "+ Frame" })).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "+ Image" })).toBeInTheDocument();
   });
 });

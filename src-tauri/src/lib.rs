@@ -81,6 +81,8 @@ pub fn run() {
             commands::backlinks_list,
             commands::attachment_add,
             commands::attachment_list,
+            commands::attachment_add_bytes,
+            commands::attachment_read_data_url,
             commands::search_vault,
             commands::timeline_query,
             commands::obsidian_import_preview,

@@ -11,6 +11,7 @@ import {
 import { openContextMenu } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
+import { isPureCanvasVisual } from "../graph/canvasVisuals";
 
 export function InboxView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -28,7 +29,7 @@ export function InboxView() {
     setErrorMsg(null);
     try {
       const list = await entityList({ statuses: ["inbox"], limit: 300 });
-      setItems(list);
+      setItems(list.filter((e) => !isPureCanvasVisual(e)));
     } catch (err) {
       setErrorMsg(formatApiError(err));
     }

@@ -18,6 +18,7 @@ import {
   type Viewport,
 } from "@xyflow/react";
 import {
+  attachmentAddBytes,
   demoSeed,
   documentGet,
   documentSave,
@@ -26,6 +27,7 @@ import {
   entityCreate,
   entityDeactivate,
   entityDeletePermanently,
+  entityGet,
   entityList,
   entityTrash,
   entityUpdate,
@@ -49,6 +51,7 @@ import {
   type Workspace,
 } from "../../api/tauri";
 import { useAppearanceStore } from "../../state/appearanceStore";
+import { useBoardClipboardStore } from "../../state/boardClipboardStore";
 import { openContextMenu, type ContextMenuItem } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import {
@@ -70,6 +73,11 @@ import {
 import { NeiNode, type NeiFlowNode } from "./NeiNode";
 import { computeElkLayout, type PositionedPoint } from "./layoutElk";
 import { computeOptimalHandles } from "./portSelection";
+import {
+  getCanvasKind,
+  type CanvasShapeVariant,
+  type CanvasVisualKind,
+} from "./canvasVisuals";
 
 const COLLAPSED_STORAGE_KEY = "nei_v4_collapsed_groups_v1";
 
@@ -342,6 +350,11 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
 
   const [boardModalOpen, setBoardModalOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState("");
+  const [newBoardFreeform, setNewBoardFreeform] = useState(false);
+  const [canvasToolsOpen, setCanvasToolsOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const lastPointerFlowPosRef = useRef<{ x: number; y: number } | null>(null);
+  const clipboard = useBoardClipboardStore((s) => s.clipboard);
 
   const [addExistingOpen, setAddExistingOpen] = useState(false);
   const [existingEntities, setExistingEntities] = useState<Entity[]>([]);
@@ -371,6 +384,9 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       const wsDetails = await workspaceGet(targetWsId);
       setActiveWorkspace(wsDetails.workspace);
       activeWorkspaceRef.current = wsDetails.workspace;
+      if (wsDetails.workspace.query_json?.freeform === true) {
+        setCanvasToolsOpen(true);
+      }
 
       let effectiveFilters: GraphWorkspaceFilters = {
         ...DEFAULT_GRAPH_FILTERS,
@@ -426,6 +442,34 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         const saved = posByEntity.get(n.entity.id);
         const col = index % 4;
         const row = Math.floor(index / 4);
+        const visualKind = getCanvasKind(n.entity);
+        const defaultWidth =
+          visualKind === "frame"
+            ? 420
+            : visualKind === "image"
+              ? 320
+              : visualKind === "sticky"
+                ? 250
+                : visualKind === "shape"
+                  ? 180
+                  : visualKind === "text"
+                    ? 200
+                    : undefined;
+        const defaultHeight =
+          visualKind === "frame"
+            ? 280
+            : visualKind === "image"
+              ? 240
+              : visualKind === "sticky"
+                ? 170
+                : visualKind === "shape"
+                  ? 110
+                  : visualKind === "text"
+                    ? 56
+                    : undefined;
+        const width = saved?.width ?? defaultWidth;
+        const height = saved?.height ?? defaultHeight;
+
         return {
           id: n.entity.id,
           type: "neiNode",
@@ -433,11 +477,14 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
             x: saved ? saved.x : 80 + col * gridStepX,
             y: saved ? saved.y : 80 + row * gridStepY,
           },
+          ...(visualKind && width && height ? { width, height, style: { width, height } } : {}),
+          ...(visualKind === "frame" ? { zIndex: -1 } : {}),
           selected: n.entity.id === currentSelectedId,
           data: {
             entity: n.entity,
             openTaskCount: n.open_task_count,
             availability: n.availability,
+            childRollup: n.child_rollup ?? null,
             documentMarkdown: n.document_markdown ?? null,
             pinned: saved?.pinned ?? false,
           },
@@ -608,6 +655,505 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
     [nodes, bumpDataVersion],
   );
 
+  const getViewportCenterFlowPos = useCallback((): { x: number; y: number } => {
+    const vp = rf.getViewport();
+    const wrap = canvasWrapRef.current;
+    const w = wrap?.clientWidth ?? 800;
+    const h = wrap?.clientHeight ?? 500;
+    return {
+      x: Math.round((-vp.x + w / 2) / vp.zoom - 90),
+      y: Math.round((-vp.y + h / 2) / vp.zoom - 50),
+    };
+  }, [rf]);
+
+  const handleCanvasVisualUpdate = useCallback(
+    async (
+      entityId: string,
+      patch: { title?: string; markdown?: string; color?: string; shape?: CanvasShapeVariant },
+    ) => {
+      try {
+        const target = nodes.find((n) => n.id === entityId);
+        if (!target) return;
+        const ent = target.data.entity;
+        const nextProps: Record<string, unknown> = { ...(ent.properties_json ?? {}) };
+        let propsChanged = false;
+        if (patch.color !== undefined && patch.color !== nextProps.canvas_color) {
+          nextProps.canvas_color = patch.color;
+          propsChanged = true;
+        }
+        if (patch.shape !== undefined && patch.shape !== nextProps.canvas_shape) {
+          nextProps.canvas_shape = patch.shape;
+          propsChanged = true;
+        }
+        const titleChanged = patch.title !== undefined && patch.title !== ent.title;
+        if (titleChanged || propsChanged) {
+          await entityUpdate(
+            entityId,
+            {
+              ...(titleChanged ? { title: patch.title } : {}),
+              ...(propsChanged ? { properties_json: nextProps } : {}),
+            },
+            ent.revision,
+          );
+        }
+        if (patch.markdown !== undefined) {
+          const curDocMd = target.data.documentMarkdown ?? ent.description ?? "";
+          if (patch.markdown !== curDocMd) {
+            const docRec = await documentGet(entityId);
+            if (docRec.markdown !== patch.markdown) {
+              await documentSave(entityId, patch.markdown, docRec.revision);
+            }
+          }
+        }
+        bumpDataVersion();
+      } catch (err) {
+        setErrorMsg(formatApiError(err));
+      }
+    },
+    [nodes, bumpDataVersion],
+  );
+
+  const handleCanvasResizeEnd = useCallback(
+    async (entityId: string, width: number, height: number) => {
+      if (!activeWorkspace) return;
+      const node = nodes.find((n) => n.id === entityId);
+      if (!node) return;
+      try {
+        await workspaceSavePositions(activeWorkspace.id, [
+          {
+            entity_id: entityId,
+            x: Math.round(node.position.x),
+            y: Math.round(node.position.y),
+            width,
+            height,
+            pinned: positionsMap.get(entityId)?.pinned ?? false,
+          },
+        ]);
+        bumpDataVersion();
+      } catch (err) {
+        setErrorMsg(formatApiError(err));
+      }
+    },
+    [activeWorkspace, nodes, positionsMap, bumpDataVersion],
+  );
+
+  const handleCreateCanvasVisual = useCallback(
+    async (
+      kind: CanvasVisualKind,
+      opts?: { shape?: CanvasShapeVariant; pos?: { x: number; y: number } },
+    ) => {
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        const defaultTitle =
+          kind === "sticky"
+            ? "Sticky Note"
+            : kind === "shape"
+              ? "Idea"
+              : kind === "text"
+                ? "Heading"
+                : kind === "frame"
+                  ? "Section"
+                  : "Image";
+        const defaultSize =
+          kind === "frame"
+            ? { width: 420, height: 280 }
+            : kind === "sticky"
+              ? { width: 250, height: 170 }
+              : kind === "shape"
+                ? { width: 180, height: 110 }
+                : kind === "text"
+                  ? { width: 200, height: 56 }
+                  : { width: 320, height: 240 };
+        const props: Record<string, unknown> = {
+          canvas_kind: kind,
+          ...(kind === "sticky" ? { quick_note: true, canvas_color: "#F5C451" } : {}),
+          ...(kind === "shape"
+            ? { canvas_shape: opts?.shape ?? "rounded", canvas_color: "#6AA6E8" }
+            : {}),
+          ...(kind === "text" ? { canvas_color: "#E5E7EB" } : {}),
+          ...(kind === "frame" ? { canvas_color: "#6E7681" } : {}),
+        };
+
+        const created = await entityCreate({
+          type: "note",
+          title: defaultTitle,
+          status: "active",
+          properties_json: props,
+          markdown: "",
+        });
+
+        if (!typeFilters.includes("note")) {
+          const wsId = activeWorkspace?.id ?? activeWorkspaceId;
+          const prevF =
+            useViewFiltersStore.getState().filters.graphByWorkspace[wsId] ??
+            DEFAULT_GRAPH_FILTERS;
+          useViewFiltersStore.getState().replaceGraphFilters(wsId, {
+            ...prevF,
+            entityTypes: [...prevF.entityTypes, "note"],
+          });
+        }
+
+        if (activeWorkspace) {
+          const pos = opts?.pos ?? getViewportCenterFlowPos();
+          await workspaceSavePositions(activeWorkspace.id, [
+            {
+              entity_id: created.id,
+              x: Math.round(pos.x),
+              y: Math.round(pos.y),
+              width: defaultSize.width,
+              height: defaultSize.height,
+              pinned: false,
+            },
+          ]);
+        }
+
+        setSelectedEntityId(created.id);
+        bumpDataVersion();
+      } catch (err) {
+        setErrorMsg(formatApiError(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      activeWorkspace,
+      activeWorkspaceId,
+      typeFilters,
+      getViewportCenterFlowPos,
+      setSelectedEntityId,
+      bumpDataVersion,
+    ],
+  );
+
+  const insertImageFiles = useCallback(
+    async (files: File[], basePos?: { x: number; y: number }) => {
+      if (files.length === 0) return;
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        const origin = basePos ?? getViewportCenterFlowPos();
+        if (!typeFilters.includes("note")) {
+          const wsId = activeWorkspace?.id ?? activeWorkspaceId;
+          const prevF =
+            useViewFiltersStore.getState().filters.graphByWorkspace[wsId] ??
+            DEFAULT_GRAPH_FILTERS;
+          useViewFiltersStore.getState().replaceGraphFilters(wsId, {
+            ...prevF,
+            entityTypes: [...prevF.entityTypes, "note"],
+          });
+        }
+        let lastCreatedId: string | null = null;
+        for (let i = 0; i < files.length; i += 1) {
+          const file = files[i];
+          const mime = file.type && file.type.startsWith("image/") ? file.type : "image/png";
+          const fileName = file.name && file.name.trim().length > 0 ? file.name : "pasted-image.png";
+          const buf = await file.arrayBuffer();
+          const bytes = Array.from(new Uint8Array(buf));
+
+          const created = await entityCreate({
+            type: "note",
+            title: fileName,
+            status: "active",
+            properties_json: {
+              canvas_kind: "image",
+              image_name: fileName,
+              image_mime: mime,
+            },
+            markdown: "",
+          });
+
+          const att = await attachmentAddBytes(created.id, fileName, mime, bytes);
+          await entityUpdate(
+            created.id,
+            {
+              properties_json: {
+                ...(created.properties_json ?? {}),
+                canvas_kind: "image",
+                image_name: fileName,
+                image_mime: mime,
+                image_path: att.relative_path,
+              },
+            },
+            created.revision,
+          );
+
+          if (activeWorkspace) {
+            await workspaceSavePositions(activeWorkspace.id, [
+              {
+                entity_id: created.id,
+                x: Math.round(origin.x + i * 32),
+                y: Math.round(origin.y + i * 32),
+                width: 320,
+                height: 240,
+                pinned: false,
+              },
+            ]);
+          }
+          lastCreatedId = created.id;
+        }
+        if (lastCreatedId) setSelectedEntityId(lastCreatedId);
+        bumpDataVersion();
+        setToastMessage(files.length === 1 ? "Image added to board" : `${files.length} images added to board`);
+      } catch (err) {
+        setErrorMsg(formatApiError(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      activeWorkspace,
+      activeWorkspaceId,
+      typeFilters,
+      getViewportCenterFlowPos,
+      setSelectedEntityId,
+      bumpDataVersion,
+      setToastMessage,
+    ],
+  );
+
+  const handleCopyCards = useCallback(
+    (ids: string[]) => {
+      if (!activeWorkspace || ids.length === 0) return;
+      const items = ids
+        .map((id) => {
+          const n = nodes.find((x) => x.id === id);
+          if (!n) return null;
+          const saved = positionsMap.get(id);
+          return {
+            entityId: id,
+            x: Math.round(n.position.x),
+            y: Math.round(n.position.y),
+            width: saved?.width ?? (typeof n.width === "number" ? n.width : null),
+            height: saved?.height ?? (typeof n.height === "number" ? n.height : null),
+            pinned: saved?.pinned ?? false,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      if (items.length === 0) return;
+      useBoardClipboardStore.getState().setClipboard({
+        mode: "copy",
+        sourceWorkspaceId: activeWorkspace.id,
+        items,
+      });
+      setToastMessage(items.length === 1 ? "Copied card" : `Copied ${items.length} cards`);
+    },
+    [activeWorkspace, nodes, positionsMap, setToastMessage],
+  );
+
+  const handleCutCards = useCallback(
+    (ids: string[]) => {
+      if (!activeWorkspace || ids.length === 0) return;
+      const items = ids
+        .map((id) => {
+          const n = nodes.find((x) => x.id === id);
+          if (!n) return null;
+          const saved = positionsMap.get(id);
+          return {
+            entityId: id,
+            x: Math.round(n.position.x),
+            y: Math.round(n.position.y),
+            width: saved?.width ?? (typeof n.width === "number" ? n.width : null),
+            height: saved?.height ?? (typeof n.height === "number" ? n.height : null),
+            pinned: saved?.pinned ?? false,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      if (items.length === 0) return;
+      useBoardClipboardStore.getState().setClipboard({
+        mode: "cut",
+        sourceWorkspaceId: activeWorkspace.id,
+        items,
+      });
+      setToastMessage(items.length === 1 ? "Cut card (press Ctrl+V to move)" : `Cut ${items.length} cards (press Ctrl+V to move)`);
+    },
+    [activeWorkspace, nodes, positionsMap, setToastMessage],
+  );
+
+  const handlePasteCards = useCallback(
+    async (targetPos?: { x: number; y: number }) => {
+      const clip = useBoardClipboardStore.getState().clipboard;
+      if (!activeWorkspace || !clip || clip.items.length === 0) return;
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        const minX = Math.min(...clip.items.map((it) => it.x));
+        const minY = Math.min(...clip.items.map((it) => it.y));
+        const baseX = targetPos ? Math.round(targetPos.x) : clip.sourceWorkspaceId === activeWorkspace.id ? minX + 40 : Math.round(getViewportCenterFlowPos().x);
+        const baseY = targetPos ? Math.round(targetPos.y) : clip.sourceWorkspaceId === activeWorkspace.id ? minY + 40 : Math.round(getViewportCenterFlowPos().y);
+
+        if (clip.mode === "cut") {
+          const nextPositions = clip.items.map((it) => ({
+            entity_id: it.entityId,
+            x: baseX + (it.x - minX),
+            y: baseY + (it.y - minY),
+            width: it.width,
+            height: it.height,
+            pinned: it.pinned,
+          }));
+          await workspaceSavePositions(activeWorkspace.id, nextPositions);
+          if (clip.sourceWorkspaceId !== activeWorkspace.id) {
+            try {
+              const srcWs = await workspaceGet(clip.sourceWorkspaceId);
+              if (srcWs.workspace.mode === "manual") {
+                for (const it of clip.items) {
+                  await workspaceRemovePosition(clip.sourceWorkspaceId, it.entityId);
+                }
+              }
+            } catch {
+              // ignore if source workspace was removed
+            }
+          }
+          useBoardClipboardStore.getState().clearClipboard();
+          bumpDataVersion();
+          setToastMessage(clip.items.length === 1 ? "Moved cut card" : `Moved ${clip.items.length} cut cards`);
+          return;
+        }
+
+        // Copy mode: clone entities + internal relations
+        const idMap = new Map<string, string>();
+        const newPositions: Array<{
+          entity_id: string;
+          x: number;
+          y: number;
+          width: number | null;
+          height: number | null;
+          pinned: boolean;
+        }> = [];
+        for (const it of clip.items) {
+          const src = await entityGet(it.entityId);
+          let srcMarkdown: string | undefined;
+          try {
+            const doc = await documentGet(it.entityId);
+            if (doc.markdown) srcMarkdown = doc.markdown;
+          } catch {
+            srcMarkdown = undefined;
+          }
+          const created = await entityCreate({
+            type: src.type,
+            title: `${src.title} (copy)`,
+            description: src.description,
+            status: src.status,
+            priority: src.priority,
+            properties_json: src.properties_json,
+            markdown: srcMarkdown,
+          });
+          idMap.set(it.entityId, created.id);
+          newPositions.push({
+            entity_id: created.id,
+            x: baseX + (it.x - minX),
+            y: baseY + (it.y - minY),
+            width: it.width,
+            height: it.height,
+            pinned: false,
+          });
+        }
+
+        for (const rel of rawRelations) {
+          const newSrc = idMap.get(rel.source_id);
+          const newDst = idMap.get(rel.target_id);
+          if (newSrc && newDst) {
+            try {
+              await relationCreate({
+                source_id: newSrc,
+                target_id: newDst,
+                type: rel.type,
+              });
+            } catch {
+              // ignore duplicate/constraint errors during paste
+            }
+          }
+        }
+
+        await workspaceSavePositions(activeWorkspace.id, newPositions);
+        const firstNewId = newPositions[0]?.entity_id;
+        if (firstNewId) setSelectedEntityId(firstNewId);
+        bumpDataVersion();
+        setToastMessage(newPositions.length === 1 ? "Pasted copy of card" : `Pasted ${newPositions.length} copied cards`);
+      } catch (err) {
+        setErrorMsg(formatApiError(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeWorkspace, rawRelations, getViewportCenterFlowPos, setSelectedEntityId, bumpDataVersion, setToastMessage],
+  );
+
+  useEffect(() => {
+    const onClipboardKeyDown = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e.target)) return;
+      const activeEl = document.activeElement;
+      const inThisWorkspace =
+        Boolean(e.target instanceof Node && workspaceElRef.current?.contains(e.target)) ||
+        Boolean(activeEl && workspaceElRef.current?.contains(activeEl)) ||
+        (!isSecondary && (activeEl === document.body || activeEl === null));
+      if (!inThisWorkspace) return;
+
+      if (e.key === "Escape" && useBoardClipboardStore.getState().clipboard?.mode === "cut") {
+        useBoardClipboardStore.getState().clearClipboard();
+        return;
+      }
+
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "c") {
+        const targets =
+          selectedNodeIdsRef.current.length > 0
+            ? selectedNodeIdsRef.current
+            : useUiStore.getState().selectedEntityId
+              ? [useUiStore.getState().selectedEntityId!]
+              : [];
+        if (targets.length > 0) {
+          e.preventDefault();
+          handleCopyCards(Array.from(new Set(targets)));
+        }
+      } else if (key === "x") {
+        const targets =
+          selectedNodeIdsRef.current.length > 0
+            ? selectedNodeIdsRef.current
+            : useUiStore.getState().selectedEntityId
+              ? [useUiStore.getState().selectedEntityId!]
+              : [];
+        if (targets.length > 0) {
+          e.preventDefault();
+          handleCutCards(Array.from(new Set(targets)));
+        }
+      } else if (key === "v") {
+        const clip = useBoardClipboardStore.getState().clipboard;
+        if (clip && clip.items.length > 0) {
+          e.preventDefault();
+          void handlePasteCards(lastPointerFlowPosRef.current ?? undefined);
+        }
+      }
+    };
+
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (isEditableEventTarget(e.target)) return;
+      const activeEl = document.activeElement;
+      const inThisWorkspace =
+        Boolean(e.target instanceof Node && workspaceElRef.current?.contains(e.target)) ||
+        Boolean(activeEl && workspaceElRef.current?.contains(activeEl)) ||
+        (!isSecondary && (activeEl === document.body || activeEl === null));
+      if (!inThisWorkspace) return;
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imageFiles = items
+        .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+        .map((it) => it.getAsFile())
+        .filter((f): f is File => f !== null);
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        void insertImageFiles(imageFiles, lastPointerFlowPosRef.current ?? undefined);
+      }
+    };
+
+    window.addEventListener("keydown", onClipboardKeyDown);
+    window.addEventListener("paste", onWindowPaste);
+    return () => {
+      window.removeEventListener("keydown", onClipboardKeyDown);
+      window.removeEventListener("paste", onWindowPaste);
+    };
+  }, [isSecondary, handleCopyCards, handleCutCards, handlePasteCards, insertImageFiles]);
+
   const {
     visibleNodes,
     visibleEdges,
@@ -770,6 +1316,10 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       }
     }
 
+    const cutIdSet = new Set(
+      clipboard?.mode === "cut" ? clipboard.items.map((it) => it.entityId) : [],
+    );
+
     const enrichedNodes: NeiFlowNode[] = filteredVisibleNodes.map((n) => {
       const directChildren = containsChildren.get(n.id) ?? [];
       const isSelected =
@@ -787,8 +1337,11 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
           childCount: directChildren.length,
           hiddenDescendantCount: hiddenCounts.get(n.id) ?? 0,
           isCollapsed: collapsedIds.has(n.id),
+          isCut: cutIdSet.has(n.id),
           onToggleCollapse: toggleGroupCollapse,
           onQuickNoteSave: handleQuickNoteSave,
+          onCanvasVisualUpdate: handleCanvasVisualUpdate,
+          onCanvasResizeEnd: handleCanvasResizeEnd,
           isDimmed,
           isHighlightedNeighbor: isNeighbor,
         },
@@ -814,7 +1367,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       visibleEdges: builtEdges,
       activeCollapsedCount: collapsedPresent,
     };
-  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, selectedNodeIds, appearance, toggleGroupCollapse, handleQuickNoteSave, hiddenEntityIds, showDeactivated, showClosed, focusRootId]);
+  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, selectedNodeIds, appearance, toggleGroupCollapse, handleQuickNoteSave, handleCanvasVisualUpdate, handleCanvasResizeEnd, clipboard, hiddenEntityIds, showDeactivated, showClosed, focusRootId]);
 
   const handleNodeDragStop: OnNodeDrag<NeiFlowNode> = useCallback(
     async (_event, node, draggedNodes) => {
@@ -823,12 +1376,17 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       try {
         await workspaceSavePositions(
           activeWorkspace.id,
-          targets.map((n) => ({
-            entity_id: n.id,
-            x: Math.round(n.position.x),
-            y: Math.round(n.position.y),
-            pinned: positionsMap.get(n.id)?.pinned ?? false,
-          })),
+          targets.map((n) => {
+            const prev = positionsMap.get(n.id);
+            return {
+              entity_id: n.id,
+              x: Math.round(n.position.x),
+              y: Math.round(n.position.y),
+              width: prev?.width ?? null,
+              height: prev?.height ?? null,
+              pinned: prev?.pinned ?? false,
+            };
+          }),
         );
       } catch (err) {
         setErrorMsg(formatApiError(err));
@@ -1126,9 +1684,12 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       const created = await workspaceCreate({
         name,
         mode: "manual",
+        query_json: newBoardFreeform ? { freeform: true } : {},
       });
       setNewBoardName("");
+      setNewBoardFreeform(false);
       setBoardModalOpen(false);
+      if (newBoardFreeform) setCanvasToolsOpen(true);
       setActiveWorkspaceId(created.id);
       bumpDataVersion();
     } catch (err) {
@@ -1445,7 +2006,36 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
           onSelect: () => toggleGroupCollapse(node.id),
         });
       }
-      items.push({ id: "sep-1", separator: true });
+      items.push(
+        {
+          id: "copy-cards",
+          label: isMulti ? `Copy ${targets.length} Selected` : "Copy Card",
+          shortcut: "Ctrl+C",
+          onSelect: () => handleCopyCards(targets),
+        },
+        {
+          id: "cut-cards",
+          label: isMulti ? `Cut ${targets.length} Selected` : "Cut Card",
+          shortcut: "Ctrl+X",
+          onSelect: () => handleCutCards(targets),
+        },
+        { id: "sep-1", separator: true },
+      );
+    } else {
+      items.push(
+        {
+          id: "copy-cards",
+          label: `Copy ${targets.length} Selected`,
+          shortcut: "Ctrl+C",
+          onSelect: () => handleCopyCards(targets),
+        },
+        {
+          id: "cut-cards",
+          label: `Cut ${targets.length} Selected`,
+          shortcut: "Ctrl+X",
+          onSelect: () => handleCutCards(targets),
+        },
+      );
     }
 
     items.push({
@@ -1546,7 +2136,23 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
 
   const handlePaneContextMenu = (e: React.MouseEvent | MouseEvent) => {
     const flowPos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    lastPointerFlowPosRef.current = flowPos;
+    const activeClip = useBoardClipboardStore.getState().clipboard;
     const items: ContextMenuItem[] = [
+      ...(activeClip && activeClip.items.length > 0
+        ? [
+            {
+              id: "paste-here",
+              label:
+                activeClip.mode === "cut"
+                  ? `Move ${activeClip.items.length} Cut Card(s) Here`
+                  : `Paste ${activeClip.items.length} Copied Card(s) Here`,
+              shortcut: "Ctrl+V",
+              onSelect: () => handlePasteCards(flowPos),
+            } as ContextMenuItem,
+            { id: "sep-paste", separator: true } as ContextMenuItem,
+          ]
+        : []),
       {
         id: "create-entity",
         label: "+ Create Entity Here",
@@ -1558,8 +2164,26 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       },
       {
         id: "create-quick-note",
-        label: "+ Quick Note Here",
-        onSelect: () => handleCreateQuickNote(flowPos),
+        label: "+ Sticky Note Here",
+        onSelect: () => handleCreateCanvasVisual("sticky", { pos: flowPos }),
+      },
+      {
+        id: "insert-image-pane",
+        label: "+ Add Image Here",
+        onSelect: () => {
+          pendingCreatePosRef.current = flowPos;
+          fileInputRef.current?.click();
+        },
+      },
+      {
+        id: "create-shape-pane",
+        label: "+ Add Shape Here",
+        onSelect: () => handleCreateCanvasVisual("shape", { shape: "rounded", pos: flowPos }),
+      },
+      {
+        id: "create-frame-pane",
+        label: "+ Add Frame Here",
+        onSelect: () => handleCreateCanvasVisual("frame", { pos: flowPos }),
       },
     ];
 
@@ -1827,6 +2451,16 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
             aria-expanded={filterOpen}
           >
             Filter
+          </button>
+
+          <button
+            type="button"
+            className={`graph-btn${canvasToolsOpen ? " graph-btn-accent" : ""}`}
+            onClick={() => setCanvasToolsOpen((o) => !o)}
+            aria-pressed={canvasToolsOpen}
+            title="Toggle Figma-style freeform planning dock (stickies, shapes, text, frames, images)"
+          >
+            Canvas Tools
           </button>
 
           <select
@@ -2178,7 +2812,44 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         className="graph-canvas-wrap"
         data-zoom-tier="medium"
         data-pan-mode={spacePanHeld ? "true" : "false"}
+        onMouseMove={(e) => {
+          lastPointerFlowPosRef.current = rf.screenToFlowPosition({
+            x: e.clientX,
+            y: e.clientY,
+          });
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes("Files")) {
+            e.preventDefault();
+          }
+        }}
+        onDrop={(e) => {
+          const files = Array.from(e.dataTransfer?.files ?? []).filter((f) =>
+            f.type.startsWith("image/"),
+          );
+          if (files.length === 0) return;
+          e.preventDefault();
+          const dropPos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+          void insertImageFiles(files, dropPos);
+        }}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          style={{ display: "none" }}
+          aria-label="Insert image file"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            if (files.length > 0) {
+              const pos = pendingCreatePosRef.current ?? getViewportCenterFlowPos();
+              pendingCreatePosRef.current = null;
+              void insertImageFiles(files, pos);
+            }
+            e.target.value = "";
+          }}
+        />
         <ReactFlow
           nodes={visibleNodes}
           edges={visibleEdges}
@@ -2226,6 +2897,77 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
           <Background gap={24} size={1} color={appearance.palette.canvasGrid} />
           <Controls showInteractive={false} />
         </ReactFlow>
+
+        {canvasToolsOpen && (
+          <div className="canvas-dock" role="toolbar" aria-label="Freeform canvas tools">
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => void handleCreateCanvasVisual("sticky")}
+              title="Add sticky note"
+            >
+              + Sticky
+            </button>
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => void handleCreateCanvasVisual("text")}
+              title="Add freeform text"
+            >
+              + Text
+            </button>
+            <span className="canvas-dock-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => void handleCreateCanvasVisual("shape", { shape: "rect" })}
+              title="Add rectangle shape"
+            >
+              + Rect
+            </button>
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => void handleCreateCanvasVisual("shape", { shape: "ellipse" })}
+              title="Add ellipse shape"
+            >
+              + Ellipse
+            </button>
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => void handleCreateCanvasVisual("shape", { shape: "diamond" })}
+              title="Add diamond decision shape"
+            >
+              + Diamond
+            </button>
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => void handleCreateCanvasVisual("frame")}
+              title="Add section frame"
+            >
+              + Frame
+            </button>
+            <span className="canvas-dock-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => fileInputRef.current?.click()}
+              title="Insert image from disk (or paste Ctrl+V / drag-and-drop)"
+            >
+              + Image
+            </button>
+            <button
+              type="button"
+              className="canvas-dock-btn"
+              onClick={() => setCreateModalOpen(true)}
+              title="Create structured entity"
+            >
+              + Entity
+            </button>
+          </div>
+        )}
 
         {nodes.length === 0 && (
           <div className="graph-empty-overlay">
@@ -2413,6 +3155,14 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
                   placeholder="e.g. Q1 Focus Board"
                   autoFocus
                 />
+                <label className="graph-filter-chip" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={newBoardFreeform}
+                    onChange={(e) => setNewBoardFreeform(e.target.checked)}
+                  />
+                  <span>Freeform Canvas (Mindmap &amp; visual planning dock)</span>
+                </label>
                 <div className="modal-actions">
                   <button
                     type="button"

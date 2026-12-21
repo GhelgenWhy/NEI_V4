@@ -614,3 +614,268 @@
   border: 1.5px solid var(--accent);
   border-radius: 3px;
 }
+
+/* Cut state for clipboard operations */
+.nei-node.is-cut {
+  opacity: 0.45;
+  border-style: dashed;
+}
+
+/* Child rollup progress bar */
+.nei-node-progress {
+  margin-top: 4px;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.nei-node-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+/* Inline color palette bar for canvas visuals */
+.nei-canvas-color-bar {
+  position: absolute;
+  top: -30px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  z-index: 20;
+}
+
+.nei-canvas-color-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  padding: 0;
+  cursor: pointer;
+}
+
+.nei-canvas-color-dot.is-active {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+/* Direct Image Node */
+.nei-image-node {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 140px;
+  min-height: 100px;
+  padding: 6px;
+  gap: 4px;
+  border-left-width: 1px;
+}
+
+.nei-image-stage {
+  flex: 1 1 auto;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+}
+
+.nei-image-el {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+}
+
+.nei-image-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 12px;
+  text-align: center;
+}
+
+.nei-image-placeholder.is-error {
+  color: var(--status-blocked);
+}
+
+.nei-image-caption {
+  flex: 0 0 auto;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: center;
+  outline: none;
+  padding: 2px 4px;
+}
+
+.nei-image-caption:focus {
+  color: var(--text-primary);
+}
+
+/* Figma-style Shape Node */
+.nei-shape-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 100px;
+  min-height: 64px;
+  border: 2px solid var(--accent);
+  padding: 10px;
+  border-left-width: 2px;
+}
+
+.nei-shape-rect {
+  border-radius: 2px;
+}
+
+.nei-shape-rounded {
+  border-radius: 12px;
+}
+
+.nei-shape-ellipse {
+  border-radius: 999px;
+  padding: 16px 24px;
+}
+
+.nei-shape-diamond {
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+  border-radius: 0;
+  padding: 20px 28px;
+}
+
+.nei-shape-text {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  resize: none;
+  outline: none;
+  font-family: inherit;
+  line-height: 1.3;
+}
+
+/* Frameless Text Node */
+.nei-text-node {
+  width: 100%;
+  height: 100%;
+  min-width: 100px;
+  min-height: 36px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 4px;
+}
+
+.nei-free-text-input {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  font-weight: 600;
+  resize: none;
+  outline: none;
+  font-family: inherit;
+  line-height: 1.3;
+}
+
+/* Figma-style Section Frame */
+.nei-frame-node {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 240px;
+  min-height: 160px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 10px;
+  padding: 8px 12px;
+  box-shadow: none;
+}
+
+.nei-frame-header {
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.nei-frame-title {
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  outline: none;
+  width: 100%;
+}
+
+/* Floating Figma-style Freeform Canvas Dock */
+.canvas-dock {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  z-index: 15;
+}
+
+.canvas-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.canvas-dock-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.canvas-dock-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}

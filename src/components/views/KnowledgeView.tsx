@@ -47,6 +47,7 @@ import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityLifecycleActions } from "../EntityLifecycleActions";
 import { EntityTypeBadge } from "../EntityTypeBadge";
+import { isPureCanvasVisual } from "../graph/canvasVisuals";
 import { MarkdownEditor, type MarkdownEditorHandle } from "../MarkdownEditor";
 import {
   buildKnowledgeTree,
@@ -207,7 +208,10 @@ export function KnowledgeView() {
   }, [runSearch, dataVersion]);
 
   const allLoadedEntities = useMemo(
-    () => searchResult.items.map((hit) => hit.entity),
+    () =>
+      searchResult.items
+        .map((hit) => hit.entity)
+        .filter((e) => !isPureCanvasVisual(e)),
     [searchResult],
   );
   allLoadedEntitiesRef.current = allLoadedEntities;

@@ -15,6 +15,7 @@ import { openContextMenu, type ContextMenuItem } from "../../state/contextMenuSt
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
+import { isStatelessEntityType } from "../graph/canvasVisuals";
 
 export function ArchiveView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -309,7 +310,9 @@ export function ArchiveView() {
                     </span>
                   )}
                   {tab === "deactivated" && (
-                    <span className="workspace-meta">status: {item.status} · inactive</span>
+                    <span className="workspace-meta">
+                      {isStatelessEntityType(item.type) ? "inactive" : `status: ${item.status} · inactive`}
+                    </span>
                   )}
                 </div>
               </div>

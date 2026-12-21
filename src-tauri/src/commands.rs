@@ -431,6 +431,28 @@ pub fn attachment_list(
 }
 
 #[tauri::command]
+pub fn attachment_add_bytes(
+    state: State<'_, AppState>,
+    entity_id: String,
+    original_name: String,
+    mime: String,
+    bytes: Vec<u8>,
+) -> Result<AttachmentRecord, ApiError> {
+    state.with_vault(|v| {
+        attachment::add_attachment_bytes(v, &entity_id, &original_name, &mime, &bytes, &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn attachment_read_data_url(
+    state: State<'_, AppState>,
+    relative_path: String,
+    mime: String,
+) -> Result<String, ApiError> {
+    state.with_vault(|v| attachment::read_attachment_data_url(v, &relative_path, &mime))
+}
+
+#[tauri::command]
 pub fn search_vault(
     state: State<'_, AppState>,
     input: SearchInput,
