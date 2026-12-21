@@ -849,4 +849,72 @@ describe("GraphWorkspace and Live Inspector", () => {
     expect(within(dock).getByRole("button", { name: "+ Frame" })).toBeInTheDocument();
     expect(within(dock).getByRole("button", { name: "+ Image" })).toBeInTheDocument();
   });
+
+  it("deletes visual cards immediately without confirmation on freeform boards", async () => {
+    const user = userEvent.setup();
+    const freeformWs: tauriApi.Workspace = {
+      id: "ws-freeform",
+      name: "Freeform Board",
+      mode: "manual",
+      root_entity_id: null,
+      query_json: { freeform: true },
+      viewport_json: { x: 0, y: 0, zoom: 1 },
+    };
+    const stickyEntity: tauriApi.Entity = {
+      id: "sticky-1",
+      type: "note",
+      title: "Temp sticky",
+      description: "",
+      status: "active",
+      priority: null,
+      properties_json: { canvas_kind: "sticky", canvas_color: "#F5C451" },
+      created_at: "2026-12-21T00:00:00Z",
+      updated_at: "2026-12-21T00:00:00Z",
+      archived_at: null,
+      revision: 2,
+    };
+
+    mocked.workspaceList.mockResolvedValue([freeformWs]);
+    mocked.workspaceGet.mockResolvedValue({
+      workspace: freeformWs,
+      positions: [
+        {
+          workspace_id: freeformWs.id,
+          entity_id: stickyEntity.id,
+          x: 120,
+          y: 120,
+          width: 250,
+          height: 170,
+          pinned: false,
+        },
+      ],
+    });
+    mocked.graphQuery.mockResolvedValue({
+      nodes: [{ entity: stickyEntity, open_task_count: 0, availability: null }],
+      edges: [],
+      truncated: false,
+    });
+    mocked.entityDeletePermanently.mockResolvedValue(undefined);
+    useUiStore.setState({ activeWorkspaceId: freeformWs.id, selectedEntityId: stickyEntity.id });
+
+    render(<App />);
+    const stickyNode = await screen.findByTestId("graph-node-sticky-1");
+    expect(stickyNode).toBeInTheDocument();
+
+    // Press Delete -> instant delete, no confirmation bar
+    await user.keyboard("{Delete}");
+    await waitFor(() => {
+      expect(mocked.entityDeletePermanently).toHaveBeenCalledWith("sticky-1", 2);
+    });
+    expect(screen.queryByRole("region", { name: "Selected nodes actions" })).not.toBeInTheDocument();
+
+    // Right-click Delete Permanently -> 1 click, no confirmLabel step
+    mocked.entityDeletePermanently.mockClear();
+    fireEvent.contextMenu(stickyNode, { clientX: 160, clientY: 160 });
+    const menu = await screen.findByRole("menu", { name: "Temp sticky" });
+    await user.click(within(menu).getByRole("menuitem", { name: "Delete Permanently" }));
+    await waitFor(() => {
+      expect(mocked.entityDeletePermanently).toHaveBeenCalledWith("sticky-1", 2);
+    });
+  });
 });

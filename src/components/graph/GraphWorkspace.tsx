@@ -75,6 +75,7 @@ import { computeElkLayout, type PositionedPoint } from "./layoutElk";
 import { computeOptimalHandles } from "./portSelection";
 import {
   getCanvasKind,
+  isVisualCanvasEntity,
   type CanvasShapeVariant,
   type CanvasVisualKind,
 } from "./canvasVisuals";
@@ -365,6 +366,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
 
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const activeWorkspaceRef = useRef<Workspace | null>(null);
+  const handleInstantFreeformDeleteRef = useRef<(ids: string[]) => Promise<void>>(async () => {});
   const hydratedWsIdRef = useRef<string | null>(null);
   const restoringViewportRef = useRef(false);
   const lastViewportBoardKeyRef = useRef<string | null>(null);
@@ -563,8 +565,13 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
               : [];
         if (targets.length > 0) {
           e.preventDefault();
-          setPendingDeleteIds(Array.from(new Set(targets)));
-          setConfirmBatchPermDelete(false);
+          const uniqueTargets = Array.from(new Set(targets));
+          if (activeWorkspaceRef.current?.query_json?.freeform === true) {
+            void handleInstantFreeformDeleteRef.current(uniqueTargets);
+          } else {
+            setPendingDeleteIds(uniqueTargets);
+            setConfirmBatchPermDelete(false);
+          }
         }
       }
     };
@@ -1652,6 +1659,43 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
     }
   };
 
+  const isFreeformBoard = activeWorkspace?.query_json?.freeform === true;
+
+  const handleInstantFreeformDelete = useCallback(
+    async (ids: string[]) => {
+      const ws = activeWorkspaceRef.current;
+      if (!ws || ids.length === 0) return;
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        for (const id of ids) {
+          const node = nodes.find((n) => n.id === id);
+          if (!node) continue;
+          if (isVisualCanvasEntity(node.data.entity)) {
+            await entityDeletePermanently(id, node.data.entity.revision);
+          } else {
+            await workspaceRemovePosition(ws.id, id);
+          }
+        }
+        prevSelectionCountRef.current = 0;
+        setPendingDeleteIds(null);
+        setConfirmBatchPermDelete(false);
+        setNodes((prev) => prev.map((n) => (n.selected ? { ...n, selected: false } : n)));
+        setSelectedEntityId(null);
+        bumpDataVersion();
+        setToastMessage(
+          ids.length === 1 ? "Deleted item" : `Deleted ${ids.length} items`,
+        );
+      } catch (err) {
+        setErrorMsg(formatApiError(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [nodes, setNodes, setSelectedEntityId, bumpDataVersion, setToastMessage],
+  );
+  handleInstantFreeformDeleteRef.current = handleInstantFreeformDelete;
+
   const handleDeleteCurrentBoard = async () => {
     if (!activeWorkspace || activeWorkspace.id === "default-global") return;
     setBusy(true);
@@ -2085,9 +2129,13 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         id: "delete-perm",
         label: isMulti ? `Delete Permanently (${targets.length})` : "Delete Permanently",
         danger: true,
-        confirmLabel: isMulti
-          ? `Confirm Permanent Delete (${targets.length})?`
-          : "Confirm Permanent Delete?",
+        ...(isFreeformBoard
+          ? {}
+          : {
+              confirmLabel: isMulti
+                ? `Confirm Permanent Delete (${targets.length})?`
+                : "Confirm Permanent Delete?",
+            }),
         onSelect: () =>
           runBatchEntityMutation(targets, "Deleted permanently", (id, rev) =>
             entityDeletePermanently(id, rev),
@@ -2122,7 +2170,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
           id: "delete-rel",
           label: "Delete Relation",
           danger: true,
-          confirmLabel: "Confirm Delete Relation?",
+          ...(isFreeformBoard ? {} : { confirmLabel: "Confirm Delete Relation?" }),
           onSelect: async () => {
             await relationDelete(edge.id);
             bumpDataVersion();
@@ -2589,7 +2637,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
             >
               Trash
             </button>
-            {confirmBatchPermDelete ? (
+            {confirmBatchPermDelete && !isFreeformBoard ? (
               <>
                 <button
                   type="button"
@@ -2619,7 +2667,13 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
                 type="button"
                 className="graph-btn btn-danger-outline"
                 disabled={busy}
-                onClick={() => setConfirmBatchPermDelete(true)}
+                onClick={() => {
+                  if (isFreeformBoard) {
+                    void handleInstantFreeformDelete(activeSelectionIds);
+                  } else {
+                    setConfirmBatchPermDelete(true);
+                  }
+                }}
               >
                 Delete Permanently
               </button>
