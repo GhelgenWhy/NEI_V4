@@ -921,6 +921,11 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       setLayoutUndoStack((prev) => [...prev, priorSnapshot]);
       setLayoutRedoStack([]);
       bumpDataVersion();
+      requestAnimationFrame(() => {
+        if (typeof rf?.fitView === "function") {
+          void rf.fitView({ padding: 0.14, duration: 240 });
+        }
+      });
     } catch (err) {
       setErrorMsg(formatApiError(err));
     } finally {
