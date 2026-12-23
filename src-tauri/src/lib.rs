@@ -33,10 +33,37 @@ pub fn run() {
                 .as_deref()
                 .and_then(|p| Vault::open_existing(p).ok());
 
-            app.manage(AppState {
+            #[cfg(mobile)]
+            let (initial_vault, pending_save_cfg) = match initial_vault {
+                Some(v) => (Some(v), None),
+                None => {
+                    let data_dir = app
+                        .path()
+                        .app_data_dir()
+                        .unwrap_or_else(|_| config_dir.clone());
+                    let default_vault = data_dir.join("vault");
+                    if let Ok(v) = Vault::open_or_create(&default_vault) {
+                        let mut next_cfg = AppState::load_config(&config_path);
+                        next_cfg.last_vault_path =
+                            Some(default_vault.to_string_lossy().to_string());
+                        (Some(v), Some(next_cfg))
+                    } else {
+                        (None, None)
+                    }
+                }
+            };
+
+            let app_state = AppState {
                 vault: Mutex::new(initial_vault),
                 config_path,
-            });
+            };
+
+            #[cfg(mobile)]
+            if let Some(ref next_cfg) = pending_save_cfg {
+                let _ = app_state.save_config(next_cfg);
+            }
+
+            app.manage(app_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -107,6 +134,10 @@ pub fn run() {
             commands::reviews_due,
             commands::backup_create_verified,
             commands::backup_restore_verified,
+            commands::sync_apply_snapshot,
+            commands::attachment_list_files,
+            commands::attachment_read_bytes,
+            commands::attachment_write_bytes,
             commands::window_open_new,
         ])
         .run(tauri::generate_context!())

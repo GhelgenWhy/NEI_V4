@@ -931,6 +931,53 @@ export async function backupCreateVerified(backupDir: string): Promise<BackupMan
   return invoke<BackupManifest>("backup_create_verified", { backupDir });
 }
 
+export interface JsonSnapshot {
+  format_version: number;
+  exported_at: string;
+  schema_version: number;
+  entities: Entity[];
+  task_details: TaskDetails[];
+  relations: Relation[];
+  documents: Array<Record<string, unknown>>;
+  attachments: Array<Record<string, unknown>>;
+  workspaces: Array<Record<string, unknown>>;
+  canvas_positions: Array<Record<string, unknown>>;
+  change_sets: Array<Record<string, unknown>>;
+  change_log: Array<Record<string, unknown>>;
+  proposals: Array<Record<string, unknown>>;
+  settings: Array<Record<string, unknown>>;
+  habit_occurrences: Array<Record<string, unknown>>;
+  metric_values: Array<Record<string, unknown>>;
+}
+
+export async function exportJsonSnapshot(): Promise<JsonSnapshot> {
+  requireTauri();
+  return invoke<JsonSnapshot>("export_json_snapshot");
+}
+
+export async function syncApplySnapshot(snapshot: JsonSnapshot): Promise<VaultInfo> {
+  requireTauri();
+  return invoke<VaultInfo>("sync_apply_snapshot", { snapshot });
+}
+
+export async function attachmentListFiles(): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("attachment_list_files");
+}
+
+export async function attachmentReadBytes(relativePath: string): Promise<number[]> {
+  requireTauri();
+  return invoke<number[]>("attachment_read_bytes", { relativePath });
+}
+
+export async function attachmentWriteBytes(
+  relativePath: string,
+  bytes: number[],
+): Promise<void> {
+  requireTauri();
+  return invoke<void>("attachment_write_bytes", { relativePath, bytes });
+}
+
 export async function openNewWindow(options?: {
   section?: string;
   workspaceId?: string;

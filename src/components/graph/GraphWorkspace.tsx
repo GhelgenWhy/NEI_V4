@@ -2290,6 +2290,12 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   }, [pendingDeleteIds, selectedNodeIds, selectedEntityId]);
   const showSelectionBar = selectedNodeIds.length > 1 || (pendingDeleteIds !== null && pendingDeleteIds.length > 0);
   const idSuffix = isSecondary ? "-secondary" : "";
+  const isTouchDevice = useMemo(
+    () =>
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth <= 768),
+    [],
+  );
 
   return (
     <div ref={workspaceElRef} className="graph-workspace" aria-label="Graph workspace">
@@ -2930,11 +2936,11 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
           onNodeDragStop={handleNodeDragStop}
           onMoveEnd={handleMoveEnd}
           onConnect={handleConnect}
-          selectionOnDrag={!spacePanHeld}
-          panOnDrag={spacePanHeld ? [0, 1] : [1]}
+          selectionOnDrag={isTouchDevice ? false : !spacePanHeld}
+          panOnDrag={isTouchDevice ? true : spacePanHeld ? [0, 1] : [1]}
           selectionMode={SelectionMode.Partial}
           multiSelectionKeyCode="Shift"
-          zoomActivationKeyCode="Control"
+          zoomActivationKeyCode={isTouchDevice ? null : "Control"}
           panActivationKeyCode={null}
           deleteKeyCode={null}
           fitView={visibleNodes.length > 0 && !activeWorkspace?.viewport_json}

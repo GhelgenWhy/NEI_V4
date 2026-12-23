@@ -684,6 +684,37 @@ pub fn backup_restore_verified(
 }
 
 #[tauri::command]
+pub fn sync_apply_snapshot(
+    state: State<'_, AppState>,
+    snapshot: JsonSnapshot,
+) -> Result<VaultInfo, ApiError> {
+    state.with_vault(|v| backup::apply_json_snapshot_in_place(v, &snapshot))
+}
+
+#[tauri::command]
+pub fn attachment_list_files(state: State<'_, AppState>) -> Result<Vec<String>, ApiError> {
+    state.with_vault(attachment::list_attachment_files)
+}
+
+#[tauri::command]
+pub fn attachment_read_bytes(
+    state: State<'_, AppState>,
+    relative_path: String,
+) -> Result<Vec<u8>, ApiError> {
+    state.with_vault(|v| attachment::read_attachment_raw_bytes(v, &relative_path))
+}
+
+#[tauri::command]
+pub fn attachment_write_bytes(
+    state: State<'_, AppState>,
+    relative_path: String,
+    bytes: Vec<u8>,
+) -> Result<(), ApiError> {
+    state.with_vault(|v| attachment::write_attachment_raw_bytes(v, &relative_path, &bytes))
+}
+
+#[cfg(not(mobile))]
+#[tauri::command]
 pub async fn window_open_new(
     app: tauri::AppHandle,
     section: Option<String>,
@@ -711,4 +742,18 @@ pub async fn window_open_new(
             message: format!("failed to open new window: {e}"),
         })?;
     Ok(label)
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn window_open_new(
+    _app: tauri::AppHandle,
+    _section: Option<String>,
+    _workspace_id: Option<String>,
+    _title: Option<String>,
+) -> Result<String, ApiError> {
+    Err(ApiError {
+        code: ErrorCode::Validation,
+        message: "Multiple windows are not supported on mobile".to_string(),
+    })
 }

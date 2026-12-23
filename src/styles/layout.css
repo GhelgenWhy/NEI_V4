@@ -616,3 +616,132 @@
   font-size: 10.5px;
   color: var(--text-muted);
 }
+
+/* Mobile & Safe-Area Support */
+@keyframes nei-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: nei-spin 1s linear infinite;
+}
+
+.mobile-bottom-nav {
+  display: none;
+}
+
+.topbar {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@media (max-width: 768px) {
+  .desktop-only,
+  .resize-handle,
+  .graph-pan-hint,
+  .search-shortcut {
+    display: none !important;
+  }
+
+  .topbar {
+    gap: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .topbar-center {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .search-trigger {
+    min-width: 0;
+    padding: 0 8px;
+  }
+
+  .breadcrumb {
+    display: none;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: calc(44px + env(safe-area-inset-top, 0px));
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    left: 0;
+    width: min(280px, 82vw) !important;
+    z-index: 45;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+
+  .inspector {
+    position: fixed;
+    top: calc(44px + env(safe-area-inset-top, 0px));
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    right: 0;
+    left: 0;
+    width: 100vw !important;
+    z-index: 50;
+  }
+
+  .shell-body {
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mobile-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(58px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border-subtle);
+    z-index: 40;
+  }
+
+  .mobile-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 10px;
+    min-height: 44px;
+    padding: 4px 2px;
+    cursor: pointer;
+  }
+
+  .mobile-nav-btn.is-active {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .mobile-nav-btn.is-error {
+    color: var(--status-blocked);
+  }
+
+  .mobile-nav-btn.is-synced {
+    color: var(--status-ready);
+  }
+
+  .canvas-dock {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    bottom: 12px;
+  }
+
+  .graph-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+}

@@ -7,6 +7,8 @@ import { CommandPalette } from "./components/CommandPalette";
 import { VaultModal } from "./components/VaultModal";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { ProposalsModal } from "./components/ProposalsModal";
+import { SyncModal } from "./components/SyncModal";
+import { MobileBottomNav } from "./components/MobileBottomNav";
 import { ContextMenu } from "./components/ContextMenu";
 import {
   dbRevision,
@@ -19,8 +21,10 @@ import {
 } from "./api/tauri";
 import { useAppearanceStore } from "./state/appearanceStore";
 import { useContextMenuStore } from "./state/contextMenuStore";
+import { useSyncStore } from "./state/syncStore";
 import { useUiStore } from "./state/uiStore";
 import { useViewFiltersStore } from "./state/viewFiltersStore";
+import { syncNow } from "./sync/syncEngine";
 import { applyAppearanceToDom } from "./theme/applyAppearance";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -61,6 +65,9 @@ export function App() {
   const setToastMessage = useUiStore((s) => s.setToastMessage);
   const vaultInfo = useUiStore((s) => s.vaultInfo);
   const vaultPath = vaultInfo?.path ?? null;
+  const syncAutoEnabled = useSyncStore((s) => s.config.autoSync);
+  const syncIntervalSec = useSyncStore((s) => s.config.intervalSec);
+  const syncToken = useSyncStore((s) => s.config.token);
 
   const draggingSideRef = useRef<"left" | "right" | null>(null);
   const startXRef = useRef(0);
@@ -97,6 +104,28 @@ export function App() {
         // Ignore when outside Tauri runtime.
       });
   }, [setVaultInfo]);
+
+  useEffect(() => {
+    if (!vaultPath || !isTauriRuntime() || !syncAutoEnabled || !syncToken) {
+      return;
+    }
+    const ms = Math.max(5, Math.min(300, syncIntervalSec || 20)) * 1000;
+    const initial = window.setTimeout(() => {
+      void syncNow("auto");
+    }, 1500);
+    const timer = window.setInterval(() => {
+      void syncNow("auto");
+    }, ms);
+    const onFocus = () => {
+      void syncNow("auto");
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [vaultPath, syncAutoEnabled, syncIntervalSec, syncToken]);
 
   useEffect(() => {
     if (!vaultPath || !isTauriRuntime()) {
@@ -290,8 +319,10 @@ export function App() {
       <CommandPalette />
       <QuickCaptureModal />
       <ProposalsModal />
+      <SyncModal />
       <VaultModal />
       <ContextMenu />
+      <MobileBottomNav />
 
       {toastMessage && (
         <div className="app-toast" role="status" aria-live="polite">

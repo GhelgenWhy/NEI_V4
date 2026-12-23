@@ -6,6 +6,7 @@ node_modules/
 dist/
 target/
 src-tauri/target/
+src-tauri/gen/android/
 
 # SQLite & local test vaults
 *.db

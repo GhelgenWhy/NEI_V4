@@ -240,3 +240,70 @@ pub fn read_attachment_data_url(
     let encoded = encode_base64(&bytes);
     Ok(format!("data:{safe_mime};base64,{encoded}"))
 }
+
+pub fn list_attachment_files(vault: &Vault) -> DomainResult<Vec<String>> {
+    let dir = vault.attachments_dir();
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                if !name.starts_with('.') && !name.contains(".tmp.") {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+pub fn read_attachment_raw_bytes(vault: &Vault, relative_path: &str) -> DomainResult<Vec<u8>> {
+    let path = resolve_attachment_path(vault, relative_path)?;
+    Ok(fs::read(path)?)
+}
+
+pub fn write_attachment_raw_bytes(
+    vault: &Vault,
+    relative_path: &str,
+    bytes: &[u8],
+) -> DomainResult<()> {
+    if relative_path.is_empty() || relative_path.contains('\\') || relative_path.contains('/') {
+        return Err(DomainError::Forbidden(
+            "invalid attachment relative path".to_string(),
+        ));
+    }
+    let rel = Path::new(relative_path);
+    let mut count = 0usize;
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(_) => count += 1,
+            _ => {
+                return Err(DomainError::Forbidden(
+                    "path traversal is forbidden for attachments".to_string(),
+                ));
+            }
+        }
+    }
+    if count != 1 {
+        return Err(DomainError::Forbidden(
+            "attachment must be a single filename".to_string(),
+        ));
+    }
+
+    let base_dir = vault.attachments_dir();
+    fs::create_dir_all(&base_dir)?;
+    let base = fs::canonicalize(&base_dir)?;
+    let dest = base.join(rel);
+    if !dest.starts_with(&base) {
+        return Err(DomainError::Forbidden(
+            "attachment destination escapes attachments directory".to_string(),
+        ));
+    }
+    fs::write(dest, bytes)?;
+    Ok(())
+}

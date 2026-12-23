@@ -7,6 +7,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Redo2,
+  RefreshCw,
   Search,
   Sun,
   Moon,
@@ -18,6 +19,7 @@ import {
   historyUndoLatest,
   openNewWindow,
 } from "../api/tauri";
+import { useSyncStore } from "../state/syncStore";
 import { NAV_ITEMS, useUiStore } from "../state/uiStore";
 
 export function TopBar() {
@@ -39,6 +41,8 @@ export function TopBar() {
   const setActiveSection = useUiStore((s) => s.setActiveSection);
   const bumpDataVersion = useUiStore((s) => s.bumpDataVersion);
   const setToastMessage = useUiStore((s) => s.setToastMessage);
+  const syncStatus = useSyncStore((s) => s.status);
+  const setSyncModalOpen = useSyncStore((s) => s.setModalOpen);
 
   const handleOpenNewWindow = async () => {
     const label = NAV_ITEMS.find((item) => item.id === activeSection)?.label ?? activeSection;
@@ -165,7 +169,26 @@ export function TopBar() {
 
         <button
           type="button"
-          className="icon-button"
+          className={`icon-button desktop-only ${syncStatus === "error" ? "is-danger" : ""}`}
+          onClick={() => setSyncModalOpen(true)}
+          aria-label="Tailscale sync"
+          title={`Sync status: ${syncStatus}`}
+        >
+          <RefreshCw size={14} className={syncStatus === "syncing" ? "spin" : ""} aria-hidden="true" />
+          <span>
+            {syncStatus === "syncing"
+              ? "Syncing…"
+              : syncStatus === "synced"
+                ? "Synced"
+                : syncStatus === "error"
+                  ? "Sync !"
+                  : "Sync"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="icon-button desktop-only"
           onClick={toggleSplit}
           aria-pressed={splitOpen}
           aria-label="Toggle split view"
@@ -177,7 +200,7 @@ export function TopBar() {
 
         <button
           type="button"
-          className="icon-button"
+          className="icon-button desktop-only"
           onClick={() => void handleOpenNewWindow()}
           aria-label="Open new window"
           title="Open another independent NEI window"
