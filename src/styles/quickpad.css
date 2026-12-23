@@ -293,3 +293,32 @@
   margin: 8px 0;
   height: 1px;
 }
+
+@media (max-width: 768px) {
+  .quickpad-shell {
+    flex-direction: column;
+    gap: 12px;
+    height: auto;
+  }
+
+  .quickpad-sidebar {
+    width: 100%;
+    min-width: 0;
+    max-height: 220px;
+  }
+
+  .quickpad-main {
+    width: 100%;
+    min-width: 0;
+    min-height: 300px;
+  }
+
+  .quickpad-main .empty-state {
+    padding: 20px 16px;
+  }
+
+  .quickpad-main .empty-state .btn-primary {
+    white-space: nowrap;
+    padding: 10px 16px;
+  }
+}

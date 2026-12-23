@@ -124,7 +124,7 @@ export function TopBar() {
           <>
             <button
               type="button"
-              className="icon-button"
+              className="icon-button desktop-only"
               onClick={() => void handleGlobalUndo()}
               aria-label="Undo last action"
               title="Undo (Ctrl+Z)"
@@ -134,7 +134,7 @@ export function TopBar() {
             </button>
             <button
               type="button"
-              className="icon-button"
+              className="icon-button desktop-only"
               onClick={() => void handleGlobalRedo()}
               aria-label="Redo last action"
               title="Redo (Ctrl+Y)"
@@ -148,7 +148,7 @@ export function TopBar() {
         {vaultInfo && (
           <button
             type="button"
-            className="icon-button"
+            className="icon-button desktop-only"
             onClick={() => setProposalsModalOpen(true)}
             aria-label="Review agent proposals"
             title="Review external agent proposals"
@@ -159,7 +159,7 @@ export function TopBar() {
 
         <button
           type="button"
-          className="icon-button"
+          className="icon-button desktop-only"
           onClick={() => setVaultModalOpen(true)}
           aria-label="Open or create vault"
           title={vaultInfo ? `Active vault: ${vaultInfo.path}` : "Open or create a vault"}
@@ -211,7 +211,7 @@ export function TopBar() {
 
         <button
           type="button"
-          className="icon-button"
+          className="icon-button desktop-only"
           onClick={() => setActiveSection("appearance")}
           aria-pressed={activeSection === "appearance"}
           aria-label="Theme studio"

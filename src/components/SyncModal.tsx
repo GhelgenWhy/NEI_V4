@@ -58,9 +58,10 @@ export function SyncModal() {
           <button
             type="button"
             className="icon-button"
+            aria-label="Close"
             onClick={() => setModalOpen(false)}
           >
-            Esc
+            ✕
           </button>
         </div>
 
@@ -76,6 +77,9 @@ export function SyncModal() {
           {lastError && (
             <p className="error-text" role="alert">
               {lastError}
+              {/failed to fetch/i.test(lastError)
+                ? " — check that Tailscale VPN is connected on this device."
+                : ""}
             </p>
           )}
           {testMsg && <p className="workspace-meta">{testMsg}</p>}

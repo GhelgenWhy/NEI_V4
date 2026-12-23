@@ -898,7 +898,7 @@ export function KnowledgeView() {
           <div className="explorer-actions">
             <button
               type="button"
-              className="graph-btn"
+              className="graph-btn desktop-only"
               onClick={() => {
                 setPreview(null);
                 setImportReport(null);
