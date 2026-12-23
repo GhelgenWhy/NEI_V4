@@ -38,7 +38,7 @@ describe("Appearance Page & Live Customization", () => {
     render(<App />);
 
     expect(screen.getByRole("heading", { level: 1, name: "Appearance" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Live preview" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Live preview" })).toBeInTheDocument();
 
     const presetRegion = screen.getByRole("region", { name: "Built-in theme presets" });
 

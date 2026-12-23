@@ -71,7 +71,7 @@ import {
   type LayoutDirection,
 } from "../../theme/appearanceTypes";
 import { NeiNode, type NeiFlowNode } from "./NeiNode";
-import { computeElkLayout, type PositionedPoint } from "./layoutElk";
+import type { PositionedPoint } from "./layoutElk";
 import { computeOptimalHandles } from "./portSelection";
 import {
   getCanvasKind,
@@ -301,6 +301,8 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<NeiFlowNode>([]);
+  const nodesRef = useRef<NeiFlowNode[]>(nodes);
+  nodesRef.current = nodes;
   const [rawRelations, setRawRelations] = useState<Relation[]>([]);
   const [positionsMap, setPositionsMap] = useState<Map<string, CanvasPosition>>(new Map());
 
@@ -354,7 +356,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
   const [newBoardFreeform, setNewBoardFreeform] = useState(false);
   const [canvasToolsOpen, setCanvasToolsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const lastPointerFlowPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastPointerClientRef = useRef<{ x: number; y: number } | null>(null);
   const clipboard = useBoardClipboardStore((s) => s.clipboard);
 
   const [addExistingOpen, setAddExistingOpen] = useState(false);
@@ -1129,7 +1131,10 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         const clip = useBoardClipboardStore.getState().clipboard;
         if (clip && clip.items.length > 0) {
           e.preventDefault();
-          void handlePasteCards(lastPointerFlowPosRef.current ?? undefined);
+          const targetPos = lastPointerClientRef.current
+            ? rf.screenToFlowPosition(lastPointerClientRef.current)
+            : undefined;
+          void handlePasteCards(targetPos);
         }
       }
     };
@@ -1149,7 +1154,10 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         .filter((f): f is File => f !== null);
       if (imageFiles.length > 0) {
         e.preventDefault();
-        void insertImageFiles(imageFiles, lastPointerFlowPosRef.current ?? undefined);
+        const targetPos = lastPointerClientRef.current
+          ? rf.screenToFlowPosition(lastPointerClientRef.current)
+          : undefined;
+        void insertImageFiles(imageFiles, targetPos);
       }
     };
 
@@ -1467,6 +1475,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         appearance.node.size,
         appearance.node.density,
       );
+      const { computeElkLayout } = await import("./layoutElk");
       const nextPositions = await computeElkLayout(
         visibleNodes,
         visibleEdges,
@@ -2184,7 +2193,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
 
   const handlePaneContextMenu = (e: React.MouseEvent | MouseEvent) => {
     const flowPos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    lastPointerFlowPosRef.current = flowPos;
+    lastPointerClientRef.current = { x: e.clientX, y: e.clientY };
     const activeClip = useBoardClipboardStore.getState().clipboard;
     const items: ContextMenuItem[] = [
       ...(activeClip && activeClip.items.length > 0
@@ -2873,10 +2882,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         data-zoom-tier="medium"
         data-pan-mode={spacePanHeld ? "true" : "false"}
         onMouseMove={(e) => {
-          lastPointerFlowPosRef.current = rf.screenToFlowPosition({
-            x: e.clientX,
-            y: e.clientY,
-          });
+          lastPointerClientRef.current = { x: e.clientX, y: e.clientY };
         }}
         onDragOver={(e) => {
           if (e.dataTransfer?.types?.includes("Files")) {
@@ -2915,7 +2921,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
           edges={visibleEdges}
           nodeTypes={nodeTypes}
           connectionMode={ConnectionMode.Loose}
-          onlyRenderVisibleElements={visibleNodes.length > 60}
+          onlyRenderVisibleElements={visibleNodes.length > 20}
           onNodesChange={onNodesChange}
           onNodeClick={(_e, node) => {
             setSelectedEntityId(node.id);

@@ -31,6 +31,7 @@ import { PanelRightClose } from "lucide-react";
 import { useUiStore } from "../state/uiStore";
 import { EntityLifecycleActions } from "./EntityLifecycleActions";
 import { isPureCanvasVisual, isStatelessEntityType } from "./graph/canvasVisuals";
+import { useRemindersStore } from "../state/remindersStore";
 import { EntityTypeBadge } from "./EntityTypeBadge";
 import { sanitizeMarkdownHtml } from "./MarkdownEditor";
 
@@ -676,6 +677,56 @@ export function Inspector() {
             <option value="3">P3 (Medium)</option>
             <option value="4">P4 (Low)</option>
           </select>
+        </div>
+
+        <div className="inspector-section">
+          <span className="inspector-label">Quick Reminder &amp; Timer</span>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() =>
+                useRemindersStore
+                  .getState()
+                  .addReminder(details.title, new Date(Date.now() + 15 * 60_000).toISOString(), details.id)
+              }
+            >
+              +15m
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() =>
+                useRemindersStore
+                  .getState()
+                  .addReminder(details.title, new Date(Date.now() + 60 * 60_000).toISOString(), details.id)
+              }
+            >
+              +1h
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => {
+                const tmrw = new Date();
+                tmrw.setDate(tmrw.getDate() + 1);
+                tmrw.setHours(9, 0, 0, 0);
+                useRemindersStore.getState().addReminder(details.title, tmrw.toISOString(), details.id);
+              }}
+            >
+              Tomorrow 9:00
+            </button>
+            <button
+              type="button"
+              className="graph-btn"
+              onClick={() => {
+                useRemindersStore.getState().addTimer(details.title, 25 * 60, true, details.id);
+                useRemindersStore.getState().setModalOpen(true);
+              }}
+            >
+              25m Focus
+            </button>
+          </div>
         </div>
 
         {entityType === "task" && (

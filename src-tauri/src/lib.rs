@@ -138,6 +138,9 @@ pub fn run() {
             commands::attachment_list_files,
             commands::attachment_read_bytes,
             commands::attachment_write_bytes,
+            commands::calendar_import_ics,
+            commands::calendar_sync_url,
+            commands::calendar_export_ics,
             commands::window_open_new,
         ])
         .run(tauri::generate_context!())

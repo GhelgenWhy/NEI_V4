@@ -1,4 +1,5 @@
 import {
+  Bell,
   Columns2,
   ExternalLink,
   Palette,
@@ -19,6 +20,7 @@ import {
   historyUndoLatest,
   openNewWindow,
 } from "../api/tauri";
+import { formatCountdown, useRemindersStore } from "../state/remindersStore";
 import { useSyncStore } from "../state/syncStore";
 import { NAV_ITEMS, useUiStore } from "../state/uiStore";
 
@@ -43,6 +45,9 @@ export function TopBar() {
   const setToastMessage = useUiStore((s) => s.setToastMessage);
   const syncStatus = useSyncStore((s) => s.status);
   const setSyncModalOpen = useSyncStore((s) => s.setModalOpen);
+  const setRemindersModalOpen = useRemindersStore((s) => s.setModalOpen);
+  const runningTimer = useRemindersStore((s) => s.timers.find((t) => t.running));
+  const pendingRemCount = useRemindersStore((s) => s.reminders.filter((r) => !r.fired).length);
 
   const handleOpenNewWindow = async () => {
     const label = NAV_ITEMS.find((item) => item.id === activeSection)?.label ?? activeSection;
@@ -165,6 +170,23 @@ export function TopBar() {
           title={vaultInfo ? `Active vault: ${vaultInfo.path}` : "Open or create a vault"}
         >
           Vault: {vaultName}
+        </button>
+
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => setRemindersModalOpen(true)}
+          aria-label="Timers and reminders"
+          title="Timers and reminders"
+        >
+          <Bell size={14} aria-hidden="true" />
+          {runningTimer ? (
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {formatCountdown(runningTimer.remainingSec)}
+            </span>
+          ) : pendingRemCount > 0 ? (
+            <span>{pendingRemCount}</span>
+          ) : null}
         </button>
 
         <button

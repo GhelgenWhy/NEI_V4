@@ -1,16 +1,17 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { openNewWindow, formatApiError } from "../api/tauri";
 import { NAV_ITEMS, useUiStore, type NavSection } from "../state/uiStore";
 import { GraphWorkspace } from "./graph/GraphWorkspace";
-import { TodayView } from "./views/TodayView";
-import { QuickPadView } from "./views/QuickPadView";
-import { ProjectsView } from "./views/ProjectsView";
-import { InboxView } from "./views/InboxView";
-import { ArchiveView } from "./views/ArchiveView";
-import { KnowledgeView } from "./views/KnowledgeView";
-import { TimelineView } from "./views/TimelineView";
-import { SkillsView } from "./views/SkillsView";
-import { AppearanceView } from "./views/AppearanceView";
+
+const TodayView = lazy(() => import("./views/TodayView").then((m) => ({ default: m.TodayView })));
+const QuickPadView = lazy(() => import("./views/QuickPadView").then((m) => ({ default: m.QuickPadView })));
+const ProjectsView = lazy(() => import("./views/ProjectsView").then((m) => ({ default: m.ProjectsView })));
+const InboxView = lazy(() => import("./views/InboxView").then((m) => ({ default: m.InboxView })));
+const ArchiveView = lazy(() => import("./views/ArchiveView").then((m) => ({ default: m.ArchiveView })));
+const KnowledgeView = lazy(() => import("./views/KnowledgeView").then((m) => ({ default: m.KnowledgeView })));
+const TimelineView = lazy(() => import("./views/TimelineView").then((m) => ({ default: m.TimelineView })));
+const SkillsView = lazy(() => import("./views/SkillsView").then((m) => ({ default: m.SkillsView })));
+const AppearanceView = lazy(() => import("./views/AppearanceView").then((m) => ({ default: m.AppearanceView })));
 
 function WorkspacePaneContent({
   section,
@@ -38,46 +39,48 @@ function WorkspacePaneContent({
         </span>
       </div>
 
-      {section === "appearance" ? (
-        <AppearanceView />
-      ) : !vaultInfo ? (
-        <section className="empty-state" aria-label="Empty workspace guidance">
-          <h2>{current.label}</h2>
-          <p>{current.description}</p>
-          <p>
-            Open an existing NEI vault folder or create a new local SQLite vault to store
-            entities, relations, and tasks offline.
-          </p>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => setVaultModalOpen(true)}
-          >
-            Open / Create Vault
-          </button>
-        </section>
-      ) : section === "today" ? (
-        <TodayView />
-      ) : section === "quick" ? (
-        <QuickPadView />
-      ) : section === "projects" ? (
-        <ProjectsView />
-      ) : section === "inbox" ? (
-        <InboxView />
-      ) : section === "timeline" ? (
-        <TimelineView />
-      ) : section === "knowledge" ? (
-        <KnowledgeView />
-      ) : section === "skills" ? (
-        <SkillsView />
-      ) : section === "archive" ? (
-        <ArchiveView />
-      ) : (
-        <section className="empty-state" aria-label="Empty workspace guidance">
-          <h2>{current.label}</h2>
-          <p>{current.description}</p>
-        </section>
-      )}
+      <Suspense fallback={<p className="workspace-meta">Loading…</p>}>
+        {section === "appearance" ? (
+          <AppearanceView />
+        ) : !vaultInfo ? (
+          <section className="empty-state" aria-label="Empty workspace guidance">
+            <h2>{current.label}</h2>
+            <p>{current.description}</p>
+            <p>
+              Open an existing NEI vault folder or create a new local SQLite vault to store
+              entities, relations, and tasks offline.
+            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setVaultModalOpen(true)}
+            >
+              Open / Create Vault
+            </button>
+          </section>
+        ) : section === "today" ? (
+          <TodayView />
+        ) : section === "quick" ? (
+          <QuickPadView />
+        ) : section === "projects" ? (
+          <ProjectsView />
+        ) : section === "inbox" ? (
+          <InboxView />
+        ) : section === "timeline" ? (
+          <TimelineView />
+        ) : section === "knowledge" ? (
+          <KnowledgeView />
+        ) : section === "skills" ? (
+          <SkillsView />
+        ) : section === "archive" ? (
+          <ArchiveView />
+        ) : (
+          <section className="empty-state" aria-label="Empty workspace guidance">
+            <h2>{current.label}</h2>
+            <p>{current.description}</p>
+          </section>
+        )}
+      </Suspense>
     </div>
   );
 }

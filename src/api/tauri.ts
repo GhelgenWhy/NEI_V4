@@ -978,6 +978,40 @@ export async function attachmentWriteBytes(
   return invoke<void>("attachment_write_bytes", { relativePath, bytes });
 }
 
+export interface CalendarSyncReport {
+  parsed: number;
+  created: number;
+  updated: number;
+  skipped: number;
+}
+
+export async function calendarImportIcs(
+  icsText: string,
+  calendarName?: string,
+): Promise<CalendarSyncReport> {
+  requireTauri();
+  return invoke<CalendarSyncReport>("calendar_import_ics", {
+    icsText,
+    calendarName: calendarName ?? null,
+  });
+}
+
+export async function calendarSyncUrl(
+  icsUrl: string,
+  calendarName?: string,
+): Promise<CalendarSyncReport> {
+  requireTauri();
+  return invoke<CalendarSyncReport>("calendar_sync_url", {
+    icsUrl,
+    calendarName: calendarName ?? null,
+  });
+}
+
+export async function calendarExportIcs(): Promise<string> {
+  requireTauri();
+  return invoke<string>("calendar_export_ics");
+}
+
 export async function openNewWindow(options?: {
   section?: string;
   workspaceId?: string;

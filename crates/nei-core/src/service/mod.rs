@@ -1,6 +1,7 @@
 pub mod attachment;
 pub mod audit;
 pub mod backup;
+pub mod calendar;
 pub mod document;
 pub mod entity;
 pub mod extensions;

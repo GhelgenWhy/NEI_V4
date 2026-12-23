@@ -4,8 +4,8 @@ use std::sync::Mutex;
 
 use chrono::Utc;
 use nei_core::service::{
-    attachment, backup, document, entity, extensions, graph, history, obsidian_import, proposal,
-    relation, search, settings, task_engine, timeline, today, workspace,
+    attachment, backup, calendar, document, entity, extensions, graph, history, obsidian_import,
+    proposal, relation, search, settings, task_engine, timeline, today, workspace,
 };
 use nei_core::{
     Actor, ApiError, AttachmentRecord, AvailableTaskItem, BacklinkItem, BackupManifest,
@@ -711,6 +711,54 @@ pub fn attachment_write_bytes(
     bytes: Vec<u8>,
 ) -> Result<(), ApiError> {
     state.with_vault(|v| attachment::write_attachment_raw_bytes(v, &relative_path, &bytes))
+}
+
+#[tauri::command]
+pub fn calendar_import_ics(
+    state: State<'_, AppState>,
+    ics_text: String,
+    calendar_name: Option<String>,
+) -> Result<calendar::CalendarSyncReport, ApiError> {
+    state.with_vault(|v| {
+        calendar::import_ics_events(v, &ics_text, calendar_name.as_deref(), &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub async fn calendar_sync_url(
+    state: State<'_, AppState>,
+    ics_url: String,
+    calendar_name: Option<String>,
+) -> Result<calendar::CalendarSyncReport, ApiError> {
+    let url = ics_url.trim().to_string();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(ApiError {
+            code: ErrorCode::Validation,
+            message: "Calendar URL must start with https:// or http://".to_string(),
+        });
+    }
+    let resp = reqwest::get(&url).await.map_err(|e| ApiError {
+        code: ErrorCode::Internal,
+        message: format!("Failed to fetch calendar feed: {e}"),
+    })?;
+    if !resp.status().is_success() {
+        return Err(ApiError {
+            code: ErrorCode::Internal,
+            message: format!("Calendar server returned HTTP {}", resp.status()),
+        });
+    }
+    let ics_text = resp.text().await.map_err(|e| ApiError {
+        code: ErrorCode::Internal,
+        message: format!("Failed to read calendar feed: {e}"),
+    })?;
+    state.with_vault(|v| {
+        calendar::import_ics_events(v, &ics_text, calendar_name.as_deref(), &Actor::user())
+    })
+}
+
+#[tauri::command]
+pub fn calendar_export_ics(state: State<'_, AppState>) -> Result<String, ApiError> {
+    state.with_vault(calendar::export_ics_calendar)
 }
 
 #[cfg(not(mobile))]

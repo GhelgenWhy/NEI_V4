@@ -1,9 +1,11 @@
 use std::io::{BufRead, Write};
 
 use chrono::Utc;
-use nei_core::service::{entity, graph, proposal, search, task_engine, today};
+use nei_core::service::{document, entity, graph, proposal, relation, search, task_engine, today, workspace};
 use nei_core::{
-    EntityFilter, EntityType, GraphQueryInput, ProposalOperation, SearchInput, Vault,
+    Actor, CanvasPositionInput, CreateEntityInput, CreateRelationInput, CreateWorkspaceInput,
+    EntityFilter, EntityType, GraphQueryInput, ProposalOperation, RelationType, SearchInput,
+    UpdateEntityInput, Vault,
 };
 use serde_json::{json, Value};
 
@@ -96,6 +98,89 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "status": { "type": "string" }
                 }
+            }
+        },
+        {
+            "name": "nei_workspace_list",
+            "description": "List all graph/freeform boards (workspaces).",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "nei_workspace_create",
+            "description": "Create a new manual or freeform planning board.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "freeform": { "type": "boolean" }
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "nei_workspace_get",
+            "description": "Fetch board metadata and all placed node positions/sizes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspace_id": { "type": "string" }
+                },
+                "required": ["workspace_id"]
+            }
+        },
+        {
+            "name": "nei_canvas_create_item",
+            "description": "Create a visual canvas item (sticky, shape, text, or frame) and place it on a board.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspace_id": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["sticky", "shape", "text", "frame"] },
+                    "title": { "type": "string" },
+                    "markdown": { "type": "string" },
+                    "shape": { "type": "string", "enum": ["rect", "rounded", "ellipse", "diamond"] },
+                    "color": { "type": "string" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "width": { "type": "number" },
+                    "height": { "type": "number" },
+                    "pinned": { "type": "boolean" }
+                },
+                "required": ["workspace_id", "kind", "title", "x", "y"]
+            }
+        },
+        {
+            "name": "nei_canvas_update_item",
+            "description": "Update an existing canvas item's text, color, shape, and/or position and size.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "entity_id": { "type": "string" },
+                    "workspace_id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "markdown": { "type": "string" },
+                    "shape": { "type": "string" },
+                    "color": { "type": "string" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "width": { "type": "number" },
+                    "height": { "type": "number" },
+                    "pinned": { "type": "boolean" }
+                },
+                "required": ["entity_id"]
+            }
+        },
+        {
+            "name": "nei_canvas_arrange",
+            "description": "Batch place/move/resize items on a board and optionally create connecting relations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspace_id": { "type": "string" },
+                    "items": { "type": "array" },
+                    "relations": { "type": "array" }
+                },
+                "required": ["workspace_id", "items"]
             }
         }
     ])
@@ -203,6 +288,235 @@ fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
             let st = args.get("status").and_then(|v| v.as_str());
             let res = proposal::list_proposals(vault, st).map_err(|e| e.to_string())?;
             serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "nei_workspace_list" => {
+            let res = workspace::list_workspaces(vault).map_err(|e| e.to_string())?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "nei_workspace_create" => {
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing 'name'".to_string())?
+                .to_string();
+            let freeform = args.get("freeform").and_then(|v| v.as_bool()).unwrap_or(false);
+            let res = workspace::create_workspace(
+                vault,
+                CreateWorkspaceInput {
+                    name,
+                    mode: "manual".to_string(),
+                    root_entity_id: None,
+                    query_json: Some(if freeform { json!({ "freeform": true }) } else { json!({}) }),
+                    viewport_json: None,
+                },
+                &Actor { actor_type: "agent".to_string(), actor_id: "nei-mcp".to_string() },
+            )
+            .map_err(|e| e.to_string())?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "nei_workspace_get" => {
+            let ws_id = args
+                .get("workspace_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing 'workspace_id'".to_string())?;
+            let res = workspace::get_workspace(vault, ws_id).map_err(|e| e.to_string())?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "nei_canvas_create_item" => {
+            let ws_id = args
+                .get("workspace_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing 'workspace_id'".to_string())?;
+            let kind = args
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("sticky");
+            if !matches!(kind, "sticky" | "shape" | "text" | "frame") {
+                return Err(format!("invalid canvas kind '{kind}'"));
+            }
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing 'title'".to_string())?
+                .to_string();
+            let markdown = args.get("markdown").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let x = args.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let y = args.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let default_w = match kind {
+                "frame" => 420.0,
+                "sticky" => 250.0,
+                "shape" => 180.0,
+                _ => 200.0,
+            };
+            let default_h = match kind {
+                "frame" => 280.0,
+                "sticky" => 170.0,
+                "shape" => 110.0,
+                _ => 56.0,
+            };
+            let width = args.get("width").and_then(|v| v.as_f64()).or(Some(default_w));
+            let height = args.get("height").and_then(|v| v.as_f64()).or(Some(default_h));
+            let pinned = args.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            let mut props = serde_json::Map::new();
+            props.insert("canvas_kind".to_string(), json!(kind));
+            if kind == "sticky" {
+                props.insert("quick_note".to_string(), json!(true));
+            }
+            if let Some(shape) = args.get("shape").and_then(|v| v.as_str()) {
+                props.insert("canvas_shape".to_string(), json!(shape));
+            } else if kind == "shape" {
+                props.insert("canvas_shape".to_string(), json!("rounded"));
+            }
+            if let Some(color) = args.get("color").and_then(|v| v.as_str()) {
+                props.insert("canvas_color".to_string(), json!(color));
+            } else {
+                let default_color = match kind {
+                    "sticky" => "#F5C451",
+                    "shape" => "#6AA6E8",
+                    "frame" => "#6E7681",
+                    _ => "#E5E7EB",
+                };
+                props.insert("canvas_color".to_string(), json!(default_color));
+            }
+
+            let actor = Actor { actor_type: "agent".to_string(), actor_id: "nei-mcp".to_string() };
+            let created = entity::create_entity(
+                vault,
+                CreateEntityInput {
+                    entity_type: EntityType::Note,
+                    title,
+                    description: None,
+                    status: Some("active".to_string()),
+                    priority: None,
+                    properties_json: Some(Value::Object(props)),
+                    task_details: None,
+                    markdown,
+                },
+                &actor,
+            )
+            .map_err(|e| e.to_string())?;
+
+            let positions = workspace::save_canvas_positions(
+                vault,
+                ws_id,
+                vec![CanvasPositionInput {
+                    entity_id: created.entity.id.clone(),
+                    x,
+                    y,
+                    width,
+                    height,
+                    pinned,
+                }],
+                &actor,
+            )
+            .map_err(|e| e.to_string())?;
+
+            Ok(json!({ "entity": created.entity, "position": positions.first() }))
+        }
+        "nei_canvas_update_item" => {
+            let entity_id = args
+                .get("entity_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing 'entity_id'".to_string())?;
+            let actor = Actor { actor_type: "agent".to_string(), actor_id: "nei-mcp".to_string() };
+            let current = entity::get_entity(vault, entity_id).map_err(|e| e.to_string())?;
+            let mut props = match current.entity.properties_json.clone() {
+                Value::Object(m) => m,
+                _ => serde_json::Map::new(),
+            };
+            let mut props_changed = false;
+            if let Some(color) = args.get("color").and_then(|v| v.as_str()) {
+                props.insert("canvas_color".to_string(), json!(color));
+                props_changed = true;
+            }
+            if let Some(shape) = args.get("shape").and_then(|v| v.as_str()) {
+                props.insert("canvas_shape".to_string(), json!(shape));
+                props_changed = true;
+            }
+            let title = args.get("title").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let updated_entity = if title.is_some() || props_changed {
+                entity::update_entity(
+                    vault,
+                    entity_id,
+                    UpdateEntityInput {
+                        entity_type: None,
+                        title,
+                        description: None,
+                        status: None,
+                        priority: None,
+                        properties_json: if props_changed { Some(Value::Object(props)) } else { None },
+                        task_details: None,
+                    },
+                    current.entity.revision,
+                    &actor,
+                )
+                .map_err(|e| e.to_string())?
+            } else {
+                current
+            };
+            if let Some(md) = args.get("markdown").and_then(|v| v.as_str()) {
+                let doc = document::get_document(vault, entity_id).map_err(|e| e.to_string())?;
+                document::save_document(vault, entity_id, md.to_string(), doc.revision, &actor)
+                    .map_err(|e| e.to_string())?;
+            }
+            let mut saved_pos = Value::Null;
+            if let Some(ws_id) = args.get("workspace_id").and_then(|v| v.as_str()) {
+                let ws = workspace::get_workspace(vault, ws_id).map_err(|e| e.to_string())?;
+                let existing = ws.positions.iter().find(|p| p.entity_id == entity_id);
+                let pos = CanvasPositionInput {
+                    entity_id: entity_id.to_string(),
+                    x: args.get("x").and_then(|v| v.as_f64()).unwrap_or_else(|| existing.map(|p| p.x).unwrap_or(0.0)),
+                    y: args.get("y").and_then(|v| v.as_f64()).unwrap_or_else(|| existing.map(|p| p.y).unwrap_or(0.0)),
+                    width: args.get("width").and_then(|v| v.as_f64()).or_else(|| existing.and_then(|p| p.width)),
+                    height: args.get("height").and_then(|v| v.as_f64()).or_else(|| existing.and_then(|p| p.height)),
+                    pinned: args.get("pinned").and_then(|v| v.as_bool()).unwrap_or_else(|| existing.map(|p| p.pinned).unwrap_or(false)),
+                };
+                let res = workspace::save_canvas_positions(vault, ws_id, vec![pos], &actor)
+                    .map_err(|e| e.to_string())?;
+                saved_pos = serde_json::to_value(res.first()).unwrap_or(Value::Null);
+            }
+            Ok(json!({ "entity": updated_entity.entity, "position": saved_pos }))
+        }
+        "nei_canvas_arrange" => {
+            let ws_id = args
+                .get("workspace_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing 'workspace_id'".to_string())?;
+            let raw_items = args
+                .get("items")
+                .cloned()
+                .ok_or_else(|| "missing 'items'".to_string())?;
+            let items: Vec<CanvasPositionInput> =
+                serde_json::from_value(raw_items).map_err(|e| format!("invalid items: {e}"))?;
+            let actor = Actor { actor_type: "agent".to_string(), actor_id: "nei-mcp".to_string() };
+            let saved = workspace::save_canvas_positions(vault, ws_id, items, &actor)
+                .map_err(|e| e.to_string())?;
+            let mut created_rels = Vec::new();
+            if let Some(arr) = args.get("relations").and_then(|v| v.as_array()) {
+                for r in arr {
+                    let src = r.get("source_id").and_then(|v| v.as_str()).unwrap_or("");
+                    let dst = r.get("target_id").and_then(|v| v.as_str()).unwrap_or("");
+                    let rt_str = r.get("type").and_then(|v| v.as_str()).unwrap_or("relates_to");
+                    if !src.is_empty() && !dst.is_empty() {
+                        if let Ok(rt) = RelationType::parse(rt_str) {
+                            if let Ok(rel) = relation::create_relation(
+                                vault,
+                                CreateRelationInput {
+                                    source_id: src.to_string(),
+                                    target_id: dst.to_string(),
+                                    rel_type: rt,
+                                    properties_json: None,
+                                },
+                                &actor,
+                            ) {
+                                created_rels.push(rel);
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(json!({ "positions": saved, "relations_created": created_rels.len() }))
         }
         other => Err(format!("unknown or forbidden MCP tool '{other}'")),
     }

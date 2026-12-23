@@ -145,3 +145,12 @@ nei-cli --vault "D:\NEI_vault" proposal apply <proposal_id> --approve
 - **Non-destructive sync (`entity.create`, `entity.update`, `task.transition`, `relation.create`):** may be applied with `nei-cli --vault <path> proposal apply <id> --approve` when the agent is explicitly configured for project state sync (such as DeepSeek Harness) or user-authorized; always inspect `proposal preview` first and handle `CONFLICT` by re-reading `revision`.
 - **Destructive changes (`entity.archive`, `relation.delete`) or uncertain merges:** leave the proposal `pending` and ask the user to review and apply it in the NEI desktop `Proposals` dialog.
 - **Clean up temporary files:** delete any temporary proposal JSON files created in `%TEMP%` after `proposal create` succeeds; never commit personal vault files or temporary JSONs into project git repositories.
+
+## Freeform Canvas & Board MCP Tools
+AI agents can create, update, and arrange visual boards (sticky notes, shapes, text blocks, frames) on desktop via MCP:
+- `nei_workspace_list`: list all boards
+- `nei_workspace_create`: create a manual or freeform board (`name`, `freeform: true`)
+- `nei_workspace_get`: get board metadata and all placed positions/sizes
+- `nei_canvas_create_item`: create `sticky | shape | text | frame` item with `title`, `markdown?`, `shape?`, `color?`, `x`, `y`, `width?`, `height?`
+- `nei_canvas_update_item`: update text, color, shape, position, and size of a canvas item
+- `nei_canvas_arrange`: batch move/resize items and optionally create connecting relations

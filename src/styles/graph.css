@@ -167,6 +167,7 @@
 }
 
 .nei-node {
+  contain: layout style;
   min-width: var(--node-min-width, 200px);
   max-width: var(--node-max-width, 265px);
   padding: var(--node-pad-y, 9px) var(--node-pad-x, 12px);

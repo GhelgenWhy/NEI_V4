@@ -7,6 +7,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { VaultModal } from "./components/VaultModal";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { ProposalsModal } from "./components/ProposalsModal";
+import { RemindersModal } from "./components/RemindersModal";
 import { SyncModal } from "./components/SyncModal";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { ContextMenu } from "./components/ContextMenu";
@@ -21,9 +22,11 @@ import {
 } from "./api/tauri";
 import { useAppearanceStore } from "./state/appearanceStore";
 import { useContextMenuStore } from "./state/contextMenuStore";
+import { useRemindersStore } from "./state/remindersStore";
 import { useSyncStore } from "./state/syncStore";
 import { useUiStore } from "./state/uiStore";
 import { useViewFiltersStore } from "./state/viewFiltersStore";
+import { playChime, sendOsNotification } from "./notifications/notificationEngine";
 import { syncNow } from "./sync/syncEngine";
 import { applyAppearanceToDom } from "./theme/applyAppearance";
 
@@ -68,6 +71,9 @@ export function App() {
   const syncAutoEnabled = useSyncStore((s) => s.config.autoSync);
   const syncIntervalSec = useSyncStore((s) => s.config.intervalSec);
   const syncToken = useSyncStore((s) => s.config.token);
+  const activeAlerts = useRemindersStore((s) => s.alerts);
+  const snoozeAlert = useRemindersStore((s) => s.snoozeAlert);
+  const dismissAlert = useRemindersStore((s) => s.dismissAlert);
 
   const draggingSideRef = useRef<"left" | "right" | null>(null);
   const startXRef = useRef(0);
@@ -128,20 +134,27 @@ export function App() {
   }, [vaultPath, syncAutoEnabled, syncIntervalSec, syncToken]);
 
   useEffect(() => {
-    if (!vaultPath || !isTauriRuntime()) {
+    const isMobilePlatform =
+      typeof navigator !== "undefined" && /android|iphone|ipad/i.test(navigator.userAgent);
+    if (!vaultPath || !isTauriRuntime() || isMobilePlatform) {
       return;
     }
 
+    let initialChecked = false;
     const syncRevision = async () => {
       try {
         const latestRev = await dbRevision();
         const current = useUiStore.getState().vaultInfo;
-        if (current && latestRev !== current.db_revision) {
+        const revChanged = Boolean(current && latestRev !== current.db_revision);
+        if (current && revChanged) {
           setVaultInfo({ ...current, db_revision: latestRev });
           bumpDataVersion();
         }
-        const pending = await proposalList("pending");
-        setPendingProposalsCount(pending.length);
+        if (!initialChecked || revChanged) {
+          initialChecked = true;
+          const pending = await proposalList("pending");
+          setPendingProposalsCount(pending.length);
+        }
       } catch {
         // Ignore transient polling errors.
       }
@@ -150,7 +163,7 @@ export function App() {
     void syncRevision();
     const timer = window.setInterval(() => {
       void syncRevision();
-    }, 1500);
+    }, 2500);
     const onFocus = () => {
       void syncRevision();
     };
@@ -161,6 +174,20 @@ export function App() {
       window.removeEventListener("focus", onFocus);
     };
   }, [vaultPath, setVaultInfo, setPendingProposalsCount, bumpDataVersion]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const fired = useRemindersStore.getState().tick(Date.now());
+      if (fired.length > 0) {
+        const soundOn = useRemindersStore.getState().soundEnabled;
+        if (soundOn) playChime();
+        for (const a of fired) {
+          sendOsNotification(a.title, a.body);
+        }
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -319,10 +346,52 @@ export function App() {
       <CommandPalette />
       <QuickCaptureModal />
       <ProposalsModal />
+      <RemindersModal />
       <SyncModal />
       <VaultModal />
       <ContextMenu />
       <MobileBottomNav />
+
+      {activeAlerts.length > 0 && (
+        <div className="alert-banner-stack" role="alert" aria-live="assertive">
+          {activeAlerts.map((a) => (
+            <div key={a.id} className="alert-banner">
+              <div className="alert-banner-main">
+                <strong>{a.title}</strong>
+                <span>{a.body}</span>
+              </div>
+              <div className="alert-banner-actions">
+                {a.entityId && (
+                  <button
+                    type="button"
+                    className="graph-btn"
+                    onClick={() => {
+                      setSelectedEntityId(a.entityId!);
+                      dismissAlert(a.id);
+                    }}
+                  >
+                    Open
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="graph-btn"
+                  onClick={() => snoozeAlert(a.id, 10)}
+                >
+                  +10m
+                </button>
+                <button
+                  type="button"
+                  className="graph-btn graph-btn-accent"
+                  onClick={() => dismissAlert(a.id)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {toastMessage && (
         <div className="app-toast" role="status" aria-live="polite">

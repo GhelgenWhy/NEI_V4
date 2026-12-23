@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params_from_iter, Connection, OptionalExtension};
+use rusqlite::{params_from_iter, Connection};
 use serde_json::Value;
 
 use crate::db::Vault;
@@ -122,14 +122,22 @@ pub fn query_graph(
     };
 
     let node_ids: HashSet<String> = selected_entities.iter().map(|e| e.id.clone()).collect();
+    let docs_map = batch_fetch_documents(&conn, &node_ids)?;
+    let children_map = batch_fetch_contains_children(&conn, &node_ids)?;
     let mut nodes = Vec::with_capacity(selected_entities.len());
 
     for ent in selected_entities {
+        let kids = children_map.get(&ent.id);
         let open_task_count = if matches!(
             ent.entity_type,
             EntityType::Area | EntityType::Goal | EntityType::Project
         ) {
-            count_open_child_tasks(&conn, &ent.id)?
+            kids.map(|list| {
+                list.iter()
+                    .filter(|c| c.entity_type == "task" && !matches!(c.status.as_str(), "done" | "cancelled"))
+                    .count()
+            })
+            .unwrap_or(0)
         } else {
             0
         };
@@ -144,17 +152,15 @@ pub fn query_graph(
         let is_quick_note = ent.entity_type == EntityType::Note
             || ent.properties_json.get("quick_note") == Some(&Value::Bool(true));
         let document_markdown = if is_quick_note {
-            conn.query_row(
-                "SELECT markdown FROM documents WHERE entity_id = ?1",
-                [&ent.id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?
+            docs_map.get(&ent.id).cloned()
         } else {
             None
         };
 
-        let child_rollup = compute_child_rollup(&conn, &ent.id, now)?;
+        let child_rollup = match kids {
+            Some(list) if !list.is_empty() => compute_child_rollup_from_batch(&conn, list, now)?,
+            _ => None,
+        };
 
         nodes.push(GraphNode {
             entity: ent,
@@ -210,44 +216,83 @@ fn fetch_neighbors_conn(
     Ok(out)
 }
 
-fn count_open_child_tasks(conn: &Connection, parent_id: &str) -> DomainResult<usize> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*)
-         FROM relations r
-         INNER JOIN entities e ON e.id = r.target_id
-         WHERE r.source_id = ?1 AND r.type = 'contains'
-           AND e.type = 'task'
-           AND e.archived_at IS NULL
-           AND e.status NOT IN ('done', 'cancelled')",
-        [parent_id],
-        |row| row.get(0),
-    )?;
-    Ok(count.max(0) as usize)
+struct BatchedChild {
+    id: String,
+    entity_type: String,
+    status: String,
+    props: Value,
 }
 
-fn compute_child_rollup(
+fn batch_fetch_documents(
     conn: &Connection,
-    parent_id: &str,
-    now: DateTime<Utc>,
-) -> DomainResult<Option<ChildRollup>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT e.id, e.type, e.status, e.properties_json
+    node_ids: &HashSet<String>,
+) -> DomainResult<std::collections::HashMap<String, String>> {
+    let mut map = std::collections::HashMap::new();
+    if node_ids.is_empty() {
+        return Ok(map);
+    }
+    let placeholders = vec!["?"; node_ids.len()].join(", ");
+    let sql = format!("SELECT entity_id, markdown FROM documents WHERE entity_id IN ({placeholders})");
+    let bind_values: Vec<rusqlite::types::Value> = node_ids.iter().map(|id| id.clone().into()).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(bind_values), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for r in rows {
+        let (eid, md) = r?;
+        map.insert(eid, md);
+    }
+    Ok(map)
+}
+
+fn batch_fetch_contains_children(
+    conn: &Connection,
+    parent_ids: &HashSet<String>,
+) -> DomainResult<std::collections::HashMap<String, Vec<BatchedChild>>> {
+    let mut map: std::collections::HashMap<String, Vec<BatchedChild>> =
+        std::collections::HashMap::new();
+    if parent_ids.is_empty() {
+        return Ok(map);
+    }
+    let placeholders = vec!["?"; parent_ids.len()].join(", ");
+    let sql = format!(
+        "SELECT r.source_id, e.id, e.type, e.status, e.properties_json
          FROM relations r
          INNER JOIN entities e ON e.id = r.target_id
-         WHERE r.source_id = ?1
+         WHERE r.source_id IN ({placeholders})
            AND r.type = 'contains'
-           AND e.archived_at IS NULL
-           AND e.type IN ('task', 'project', 'goal', 'habit')",
-    )?;
-    let rows = stmt.query_map([parent_id], |row| {
+           AND e.archived_at IS NULL"
+    );
+    let bind_values: Vec<rusqlite::types::Value> =
+        parent_ids.iter().map(|id| id.clone().into()).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(bind_values), |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
         ))
     })?;
+    for r in rows {
+        let (parent_id, child_id, entity_type, status, props_str) = r?;
+        let props: Value = serde_json::from_str(&props_str).unwrap_or(Value::Null);
+        map.entry(parent_id).or_default().push(BatchedChild {
+            id: child_id,
+            entity_type,
+            status,
+            props,
+        });
+    }
+    Ok(map)
+}
 
+fn compute_child_rollup_from_batch(
+    conn: &Connection,
+    kids: &[BatchedChild],
+    now: DateTime<Utc>,
+) -> DomainResult<Option<ChildRollup>> {
     let mut total = 0usize;
     let mut done = 0usize;
     let mut in_progress = 0usize;
@@ -255,23 +300,27 @@ fn compute_child_rollup(
     let mut blocked = 0usize;
     let mut ready = 0usize;
 
-    for r in rows {
-        let (child_id, type_str, status, props_str) = r?;
-        let props: Value = serde_json::from_str(&props_str).unwrap_or(Value::Null);
-        if props.get("deactivated") == Some(&Value::Bool(true))
-            || props.get("trashed") == Some(&Value::Bool(true))
-            || props.get("canvas_kind").is_some()
+    for child in kids {
+        if !matches!(
+            child.entity_type.as_str(),
+            "task" | "project" | "goal" | "habit"
+        ) {
+            continue;
+        }
+        if child.props.get("deactivated") == Some(&Value::Bool(true))
+            || child.props.get("trashed") == Some(&Value::Bool(true))
+            || child.props.get("canvas_kind").is_some()
         {
             continue;
         }
 
         total += 1;
-        if type_str == "task" {
-            if matches!(status.as_str(), "done" | "cancelled") {
+        if child.entity_type == "task" {
+            if matches!(child.status.as_str(), "done" | "cancelled") {
                 done += 1;
-            } else if status == "in_progress" {
+            } else if child.status == "in_progress" {
                 in_progress += 1;
-            } else if let Ok(details) = fetch_entity_conn(conn, &child_id) {
+            } else if let Ok(details) = fetch_entity_conn(conn, &child.id) {
                 let avail = compute_task_availability_conn(conn, &details, now)?;
                 match avail.state {
                     TaskAvailabilityState::Done | TaskAvailabilityState::Cancelled => done += 1,
@@ -282,12 +331,12 @@ fn compute_child_rollup(
             } else {
                 ready += 1;
             }
-        } else if matches!(status.as_str(), "completed" | "done" | "cancelled") {
+        } else if matches!(child.status.as_str(), "completed" | "done" | "cancelled") {
             done += 1;
-        } else if matches!(status.as_str(), "waiting" | "on_hold") {
+        } else if matches!(child.status.as_str(), "waiting" | "on_hold") {
             waiting += 1;
-        } else if status == "active" {
-            let grand_open = count_open_child_tasks(conn, &child_id)?;
+        } else if child.status == "active" {
+            let grand_open = count_open_child_tasks(conn, &child.id)?;
             if grand_open > 0 {
                 in_progress += 1;
             } else {
@@ -326,6 +375,21 @@ fn compute_child_rollup(
         ready,
         derived_status,
     }))
+}
+
+fn count_open_child_tasks(conn: &Connection, parent_id: &str) -> DomainResult<usize> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*)
+         FROM relations r
+         INNER JOIN entities e ON e.id = r.target_id
+         WHERE r.source_id = ?1 AND r.type = 'contains'
+           AND e.type = 'task'
+           AND e.archived_at IS NULL
+           AND e.status NOT IN ('done', 'cancelled')",
+        [parent_id],
+        |row| row.get(0),
+    )?;
+    Ok(count.max(0) as usize)
 }
 
 fn fetch_edges_between(

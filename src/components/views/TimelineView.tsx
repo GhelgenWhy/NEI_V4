@@ -11,6 +11,7 @@ import { openContextMenu } from "../../state/contextMenuStore";
 import { useUiStore } from "../../state/uiStore";
 import { useViewFiltersStore } from "../../state/viewFiltersStore";
 import { EntityTypeBadge } from "../EntityTypeBadge";
+import { CalendarModal } from "../CalendarModal";
 
 export function TimelineView() {
   const dataVersion = useUiStore((s) => s.dataVersion);
@@ -28,6 +29,7 @@ export function TimelineView() {
   const setToDate = (val: string) => setTimelineFilters({ toDate: val });
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [calModalOpen, setCalModalOpen] = useState(false);
 
   const load = useCallback(async () => {
     setErrorMsg(null);
@@ -89,6 +91,13 @@ export function TimelineView() {
             onChange={(e) => setToDate(e.target.value)}
             aria-label="Timeline to date"
           />
+          <button
+            type="button"
+            className="graph-btn graph-btn-accent"
+            onClick={() => setCalModalOpen(true)}
+          >
+            Google Calendar
+          </button>
         </div>
       </div>
 
@@ -175,6 +184,7 @@ export function TimelineView() {
           ))}
         </ul>
       )}
+      <CalendarModal open={calModalOpen} onClose={() => setCalModalOpen(false)} />
     </div>
   );
 }
