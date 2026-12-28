@@ -19,6 +19,7 @@ export interface NeiNodeData extends Record<string, unknown> {
   openTaskCount: number;
   availability: TaskAvailability | null;
   childRollup?: ChildRollup | null;
+  createdByType?: string | null;
   pinned: boolean;
   isCut?: boolean;
   documentMarkdown?: string | null;
@@ -118,6 +119,7 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
     openTaskCount,
     availability,
     childRollup = null,
+    createdByType = null,
     pinned,
     isCut = false,
     documentMarkdown,
@@ -570,6 +572,11 @@ export const NeiNode = memo(function NeiNode({ data, selected }: NodeProps<NeiFl
           </span>
         )}
         {pinned && <span className="nei-node-pill">PIN</span>}
+        {createdByType === "agent" && (
+          <span className="nei-node-pill" title="Created by AI agent">
+            AI
+          </span>
+        )}
       </div>
 
       {childRollup && childRollup.total > 0 && (

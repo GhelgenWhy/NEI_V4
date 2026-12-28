@@ -137,7 +137,21 @@ pub fn create_entity(
         .unwrap_or_else(|| input.entity_type.default_status().to_string());
     input.entity_type.validate_status(&status)?;
 
-    let properties = validate_properties_object(input.properties_json.unwrap_or_else(|| json!({})))?;
+    let mut properties =
+        validate_properties_object(input.properties_json.unwrap_or_else(|| json!({})))?;
+    if let Value::Object(ref mut map) = properties {
+        if !map.contains_key("created_by_type") {
+            let author_type = if actor.actor_type == "user" {
+                "user"
+            } else {
+                "agent"
+            };
+            map.insert("created_by_type".to_string(), json!(author_type));
+            if author_type == "agent" && !map.contains_key("created_by_id") {
+                map.insert("created_by_id".to_string(), json!(actor.actor_id));
+            }
+        }
+    }
     let properties_str = serde_json::to_string(&properties)?;
 
     if input.entity_type != EntityType::Task && input.task_details.is_some() {

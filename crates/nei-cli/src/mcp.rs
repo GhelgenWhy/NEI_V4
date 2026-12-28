@@ -130,11 +130,11 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "nei_canvas_create_item",
-            "description": "Create a visual canvas item (sticky, shape, text, or frame) and place it on a board.",
+            "description": "Create a visual canvas item (sticky, shape, text, or frame) on the dedicated AI board ('ai-workspace' by default; user/global boards are forbidden).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "workspace_id": { "type": "string" },
+                    "workspace_id": { "type": "string", "description": "Defaults to 'ai-workspace'. Only AI-scoped boards (ai_only: true) are permitted." },
                     "kind": { "type": "string", "enum": ["sticky", "shape", "text", "frame"] },
                     "title": { "type": "string" },
                     "markdown": { "type": "string" },
@@ -146,7 +146,7 @@ fn tool_definitions() -> Value {
                     "height": { "type": "number" },
                     "pinned": { "type": "boolean" }
                 },
-                "required": ["workspace_id", "kind", "title", "x", "y"]
+                "required": ["kind", "title", "x", "y"]
             }
         },
         {
@@ -172,18 +172,37 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "nei_canvas_arrange",
-            "description": "Batch place/move/resize items on a board and optionally create connecting relations.",
+            "description": "Batch place/move/resize items on the dedicated AI board ('ai-workspace' by default; user/global boards are forbidden) and optionally create connecting relations.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "workspace_id": { "type": "string" },
+                    "workspace_id": { "type": "string", "description": "Defaults to 'ai-workspace'. Only AI-scoped boards (ai_only: true) are permitted." },
                     "items": { "type": "array" },
                     "relations": { "type": "array" }
                 },
-                "required": ["workspace_id", "items"]
+                "required": ["items"]
             }
         }
     ])
+}
+
+fn validate_ai_workspace(vault: &Vault, requested_id: Option<&str>) -> Result<String, String> {
+    workspace::ensure_ai_workspace(vault).map_err(|e| e.to_string())?;
+    let target = requested_id.map(str::trim).filter(|s| !s.is_empty());
+    match target {
+        None | Some(workspace::AI_WORKSPACE_ID) => Ok(workspace::AI_WORKSPACE_ID.to_string()),
+        Some(ws_id) => {
+            let ws = workspace::get_workspace(vault, ws_id).map_err(|e| e.to_string())?;
+            if ws.workspace.query_json.get("ai_only") == Some(&Value::Bool(true)) {
+                Ok(ws_id.to_string())
+            } else {
+                Err(format!(
+                    "Forbidden: AI agents may only create or arrange cards on the dedicated AI board ('{}') or AI-scoped boards (ai_only: true). Board '{ws_id}' is not an AI board.",
+                    workspace::AI_WORKSPACE_ID
+                ))
+            }
+        }
+    }
 }
 
 fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
@@ -299,14 +318,13 @@ fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "missing 'name'".to_string())?
                 .to_string();
-            let freeform = args.get("freeform").and_then(|v| v.as_bool()).unwrap_or(false);
             let res = workspace::create_workspace(
                 vault,
                 CreateWorkspaceInput {
                     name,
                     mode: "manual".to_string(),
                     root_entity_id: None,
-                    query_json: Some(if freeform { json!({ "freeform": true }) } else { json!({}) }),
+                    query_json: Some(json!({ "freeform": true, "ai_only": true })),
                     viewport_json: None,
                 },
                 &Actor { actor_type: "agent".to_string(), actor_id: "nei-mcp".to_string() },
@@ -323,10 +341,10 @@ fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
         "nei_canvas_create_item" => {
-            let ws_id = args
-                .get("workspace_id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "missing 'workspace_id'".to_string())?;
+            let ws_id = validate_ai_workspace(
+                vault,
+                args.get("workspace_id").and_then(|v| v.as_str()),
+            )?;
             let kind = args
                 .get("kind")
                 .and_then(|v| v.as_str())
@@ -399,7 +417,7 @@ fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
 
             let positions = workspace::save_canvas_positions(
                 vault,
-                ws_id,
+                &ws_id,
                 vec![CanvasPositionInput {
                     entity_id: created.entity.id.clone(),
                     x,
@@ -461,8 +479,9 @@ fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
                     .map_err(|e| e.to_string())?;
             }
             let mut saved_pos = Value::Null;
-            if let Some(ws_id) = args.get("workspace_id").and_then(|v| v.as_str()) {
-                let ws = workspace::get_workspace(vault, ws_id).map_err(|e| e.to_string())?;
+            if let Some(raw_ws_id) = args.get("workspace_id").and_then(|v| v.as_str()) {
+                let ws_id = validate_ai_workspace(vault, Some(raw_ws_id))?;
+                let ws = workspace::get_workspace(vault, &ws_id).map_err(|e| e.to_string())?;
                 let existing = ws.positions.iter().find(|p| p.entity_id == entity_id);
                 let pos = CanvasPositionInput {
                     entity_id: entity_id.to_string(),
@@ -472,17 +491,17 @@ fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
                     height: args.get("height").and_then(|v| v.as_f64()).or_else(|| existing.and_then(|p| p.height)),
                     pinned: args.get("pinned").and_then(|v| v.as_bool()).unwrap_or_else(|| existing.map(|p| p.pinned).unwrap_or(false)),
                 };
-                let res = workspace::save_canvas_positions(vault, ws_id, vec![pos], &actor)
+                let res = workspace::save_canvas_positions(vault, &ws_id, vec![pos], &actor)
                     .map_err(|e| e.to_string())?;
                 saved_pos = serde_json::to_value(res.first()).unwrap_or(Value::Null);
             }
             Ok(json!({ "entity": updated_entity.entity, "position": saved_pos }))
         }
         "nei_canvas_arrange" => {
-            let ws_id = args
-                .get("workspace_id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "missing 'workspace_id'".to_string())?;
+            let ws_id = validate_ai_workspace(
+                vault,
+                args.get("workspace_id").and_then(|v| v.as_str()),
+            )?;
             let raw_items = args
                 .get("items")
                 .cloned()
@@ -490,7 +509,7 @@ fn call_tool(vault: &Vault, name: &str, args: &Value) -> Result<Value, String> {
             let items: Vec<CanvasPositionInput> =
                 serde_json::from_value(raw_items).map_err(|e| format!("invalid items: {e}"))?;
             let actor = Actor { actor_type: "agent".to_string(), actor_id: "nei-mcp".to_string() };
-            let saved = workspace::save_canvas_positions(vault, ws_id, items, &actor)
+            let saved = workspace::save_canvas_positions(vault, &ws_id, items, &actor)
                 .map_err(|e| e.to_string())?;
             let mut created_rels = Vec::new();
             if let Some(arr) = args.get("relations").and_then(|v| v.as_array()) {
@@ -552,7 +571,8 @@ pub fn handle_mcp_line(vault: &Vault, line: &str) -> Option<Value> {
                 "serverInfo": {
                     "name": "nei-mcp",
                     "version": env!("CARGO_PKG_VERSION")
-                }
+                },
+                "instructions": "All AI-created cards, logs, diagrams, and canvas items MUST be placed exclusively on the dedicated AI board (workspace_id: 'ai-workspace', 'AI Workspace') or AI-scoped boards created via nei_workspace_create (ai_only: true). Never place or clutter cards on 'default-global' (Global Graph) or user-owned boards."
             }
         }),
         "ping" => json!({

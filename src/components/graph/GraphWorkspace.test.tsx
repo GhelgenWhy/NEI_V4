@@ -917,4 +917,41 @@ describe("GraphWorkspace and Live Inspector", () => {
       expect(mocked.entityDeletePermanently).toHaveBeenCalledWith("sticky-1", 2);
     });
   });
+
+  it("filters Human vs AI cards and renders AI badge on agent-created nodes", async () => {
+    const user = userEvent.setup();
+    const aiProj: tauriApi.Entity = {
+      ...sampleProject,
+      id: "ai-proj-1",
+      title: "AI Tracking Board",
+      properties_json: { created_by_type: "agent" },
+    };
+    mocked.graphQuery.mockResolvedValue({
+      nodes: [
+        { entity: sampleProject, open_task_count: 0, availability: null, created_by_type: "user" },
+        { entity: aiProj, open_task_count: 0, availability: null, created_by_type: "agent" },
+      ],
+      edges: [],
+      truncated: false,
+    });
+
+    render(<App />);
+    const humanNode = await screen.findByTestId("graph-node-proj-1");
+    const aiNode = await screen.findByTestId("graph-node-ai-proj-1");
+    expect(within(aiNode).getByText("AI")).toBeInTheDocument();
+    expect(humanNode).toBeInTheDocument();
+
+    const authorSelect = screen.getByLabelText("Author filter");
+    await user.selectOptions(authorSelect, "human");
+    expect(screen.getByTestId("graph-node-proj-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-node-ai-proj-1")).not.toBeInTheDocument();
+
+    await user.selectOptions(authorSelect, "ai");
+    expect(screen.queryByTestId("graph-node-proj-1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("graph-node-ai-proj-1")).toBeInTheDocument();
+
+    await user.selectOptions(authorSelect, "all");
+    expect(screen.getByTestId("graph-node-proj-1")).toBeInTheDocument();
+    expect(screen.getByTestId("graph-node-ai-proj-1")).toBeInTheDocument();
+  });
 });

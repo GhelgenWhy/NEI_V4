@@ -586,7 +586,7 @@ pub fn apply_proposal(
             continue;
         }
 
-        let entry = apply_single_op_tx(&tx, op, &now, &mut created_ids)?;
+        let entry = apply_single_op_tx(&tx, op, &now, &proposal.actor_id, &mut created_ids)?;
         change_entries.push(entry);
 
         let key = format!("applied_op:{}", op.operation_id);
@@ -638,6 +638,7 @@ fn apply_single_op_tx(
     tx: &Connection,
     op: &ProposalOperation,
     now: &str,
+    actor_id: &str,
     created_ids: &mut HashMap<String, String>,
 ) -> DomainResult<ChangeEntry> {
     match op.kind.as_str() {
@@ -649,8 +650,14 @@ fn apply_single_op_tx(
                 .status
                 .unwrap_or_else(|| input.entity_type.default_status().to_string());
             input.entity_type.validate_status(&status)?;
-            let props =
+            let mut props =
                 validate_properties_object(input.properties_json.unwrap_or_else(|| json!({})))?;
+            if let Value::Object(ref mut map) = props {
+                map.entry("created_by_type".to_string())
+                    .or_insert_with(|| json!("agent"));
+                map.entry("created_by_id".to_string())
+                    .or_insert_with(|| json!(actor_id));
+            }
             let id = Uuid::new_v4().to_string();
             let desc = input.description.unwrap_or_default();
 
@@ -669,6 +676,25 @@ fn apply_single_op_tx(
                     now,
                     now
                 ],
+            )?;
+
+            // Auto-place AI-created entities onto the dedicated AI Workspace board.
+            tx.execute(
+                "INSERT OR IGNORE INTO workspaces (id, name, mode, root_entity_id, query_json, viewport_json)
+                 VALUES ('ai-workspace', 'AI Workspace', 'manual', NULL, '{\"freeform\":true,\"ai_only\":true}', '{\"x\":0,\"y\":0,\"zoom\":1}')",
+                [],
+            )?;
+            let existing_count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM canvas_positions WHERE workspace_id = 'ai-workspace'",
+                [],
+                |r| r.get(0),
+            )?;
+            let col = (existing_count % 4) as f64;
+            let row = (existing_count / 4) as f64;
+            tx.execute(
+                "INSERT OR IGNORE INTO canvas_positions (workspace_id, entity_id, x, y, width, height, pinned)
+                 VALUES ('ai-workspace', ?1, ?2, ?3, NULL, NULL, 0)",
+                params![id, 80.0 + col * 300.0, 80.0 + row * 170.0],
             )?;
 
             if input.entity_type == EntityType::Task {

@@ -16,12 +16,15 @@ export const VIEW_FILTERS_VAULT_KEY = "view_filters";
 
 export const DEFAULT_GRAPH_ENTITY_TYPES: EntityType[] = ["area", "goal", "project"];
 
+export type AuthorFilter = "all" | "human" | "ai";
+
 export interface GraphWorkspaceFilters {
   entityTypes: EntityType[];
   relationTypes: RelationType[];
   includeArchived: boolean;
   showDeactivated: boolean;
   showClosed: boolean;
+  authorFilter: AuthorFilter;
   focusDepth: number;
 }
 
@@ -88,6 +91,7 @@ export const DEFAULT_GRAPH_FILTERS: GraphWorkspaceFilters = {
   includeArchived: false,
   showDeactivated: false,
   showClosed: false,
+  authorFilter: "all",
   focusDepth: 2,
 };
 
@@ -99,6 +103,7 @@ export function getDefaultGraphFiltersForMode(mode?: string | null): GraphWorksp
     includeArchived: false,
     showDeactivated: false,
     showClosed: false,
+    authorFilter: "all",
     focusDepth: 2,
   };
 }
@@ -168,12 +173,17 @@ export function normalizeGraphWorkspaceFilters(raw: unknown): GraphWorkspaceFilt
   const depthRaw = typeof rec.focusDepth === "number" ? Math.round(rec.focusDepth) : 2;
   const focusDepth = depthRaw >= 1 && depthRaw <= 5 ? depthRaw : 2;
 
+  const rawAuthor = rec.authorFilter;
+  const authorFilter: AuthorFilter =
+    rawAuthor === "human" || rawAuthor === "ai" || rawAuthor === "all" ? rawAuthor : "all";
+
   return {
     entityTypes,
     relationTypes,
     includeArchived: typeof rec.includeArchived === "boolean" ? rec.includeArchived : false,
     showDeactivated: typeof rec.showDeactivated === "boolean" ? rec.showDeactivated : false,
     showClosed: typeof rec.showClosed === "boolean" ? rec.showClosed : false,
+    authorFilter,
     focusDepth,
   };
 }
@@ -203,6 +213,13 @@ export function parseWorkspaceQueryFilters(
   if (typeof rec.show_closed === "boolean") {
     patch.showClosed = rec.show_closed;
   }
+  if (
+    rec.author_filter === "all" ||
+    rec.author_filter === "human" ||
+    rec.author_filter === "ai"
+  ) {
+    patch.authorFilter = rec.author_filter;
+  }
   if (typeof rec.focus_depth === "number") {
     const d = Math.round(rec.focus_depth);
     if (d >= 1 && d <= 5) {
@@ -220,6 +237,7 @@ export function graphWorkspaceFiltersEqual(
     a.includeArchived !== b.includeArchived ||
     a.showDeactivated !== b.showDeactivated ||
     a.showClosed !== b.showClosed ||
+    a.authorFilter !== b.authorFilter ||
     a.focusDepth !== b.focusDepth ||
     a.entityTypes.length !== b.entityTypes.length ||
     a.relationTypes.length !== b.relationTypes.length

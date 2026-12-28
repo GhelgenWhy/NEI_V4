@@ -119,6 +119,7 @@ export interface GraphNodeDto {
   availability: TaskAvailability | null;
   document_markdown?: string | null;
   child_rollup?: ChildRollup | null;
+  created_by_type?: string | null;
 }
 
 export interface GraphQueryInput {

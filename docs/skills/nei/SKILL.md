@@ -154,3 +154,8 @@ AI agents can create, update, and arrange visual boards (sticky notes, shapes, t
 - `nei_canvas_create_item`: create `sticky | shape | text | frame` item with `title`, `markdown?`, `shape?`, `color?`, `x`, `y`, `width?`, `height?`
 - `nei_canvas_update_item`: update text, color, shape, position, and size of a canvas item
 - `nei_canvas_arrange`: batch move/resize items and optionally create connecting relations
+
+## Dedicated AI Board Isolation Policy (ОБЯЗАТЕЛЬНО)
+- **ТОЛЬКО на доске для ИИ:** все карточки, логи, заметки, диаграммы и canvas-элементы, которые создаёт агент, должны размещаться исключительно на выделенной доске **`ai-workspace`** (`AI Workspace`) либо на под-досках, созданных через `nei_workspace_create` (`ai_only: true`).
+- **Запрещено** размещать или изменять карточки на **`default-global`** (`Global Graph`) и на пользовательских досках.
+- MCP-сервер принудительно отклоняет попытки создания/размещения карточек вне `ai-workspace` (`ai_only: true`) и автоматически использует `workspace_id: "ai-workspace"` по умолчанию.

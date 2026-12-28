@@ -28,6 +28,7 @@ describe("viewFiltersStore", () => {
       includeArchived: true,
       showDeactivated: true,
       showClosed: false,
+      authorFilter: "all",
       focusDepth: 3,
     });
   });
@@ -83,6 +84,7 @@ describe("viewFiltersStore", () => {
       includeArchived: true,
       showDeactivated: false,
       showClosed: false,
+      authorFilter: "all",
       focusDepth: 2,
     });
   });

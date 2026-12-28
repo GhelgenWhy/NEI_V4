@@ -60,6 +60,7 @@ import {
   graphWorkspaceFiltersEqual,
   parseWorkspaceQueryFilters,
   useViewFiltersStore,
+  type AuthorFilter,
   type GraphWorkspaceFilters,
 } from "../../state/viewFiltersStore";
 import { getNodeDimensionsForSize } from "../../theme/applyAppearance";
@@ -318,6 +319,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
     includeArchived,
     showDeactivated,
     showClosed,
+    authorFilter,
     focusDepth,
   } = graphFilters;
 
@@ -489,6 +491,11 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
             openTaskCount: n.open_task_count,
             availability: n.availability,
             childRollup: n.child_rollup ?? null,
+            createdByType:
+              n.created_by_type ??
+              (typeof n.entity.properties_json?.created_by_type === "string"
+                ? n.entity.properties_json.created_by_type
+                : null),
             documentMarkdown: n.document_markdown ?? null,
             pinned: saved?.pinned ?? false,
           },
@@ -1202,7 +1209,11 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
     for (const n of nodes) {
       const closedHidden = !showClosed && isClosedStatus(n.data.entity.status) && n.id !== focusRootId;
       const deactHidden = !showDeactivated && isEntityDeactivated(n.data.entity);
-      if (boardHiddenSet.has(n.id) || closedHidden || deactHidden) {
+      const isAiCard = n.data.createdByType === "agent";
+      const authorHidden =
+        n.id !== focusRootId &&
+        ((authorFilter === "human" && isAiCard) || (authorFilter === "ai" && !isAiCard));
+      if (boardHiddenSet.has(n.id) || closedHidden || deactHidden || authorHidden) {
         cascadedHiddenSet.add(n.id);
         for (const childId of rawChildren.get(n.id) ?? []) {
           hideQueue.push(childId);
@@ -1382,7 +1393,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
       visibleEdges: builtEdges,
       activeCollapsedCount: collapsedPresent,
     };
-  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, selectedNodeIds, appearance, toggleGroupCollapse, handleQuickNoteSave, handleCanvasVisualUpdate, handleCanvasResizeEnd, clipboard, hiddenEntityIds, showDeactivated, showClosed, focusRootId]);
+  }, [nodes, rawRelations, relationFilters, collapsedIds, selectedEntityId, selectedNodeIds, appearance, toggleGroupCollapse, handleQuickNoteSave, handleCanvasVisualUpdate, handleCanvasResizeEnd, clipboard, hiddenEntityIds, showDeactivated, showClosed, authorFilter, focusRootId]);
 
   const handleNodeDragStop: OnNodeDrag<NeiFlowNode> = useCallback(
     async (_event, node, draggedNodes) => {
@@ -1811,6 +1822,7 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
         include_archived: next.includeArchived,
         show_deactivated: next.showDeactivated,
         show_closed: next.showClosed,
+        author_filter: next.authorFilter,
         focus_depth: next.focusDepth,
       };
       void workspaceUpdate(ws.id, { query_json: nextQuery })
@@ -2528,6 +2540,22 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
 
           <select
             className="graph-select"
+            aria-label="Author filter"
+            value={authorFilter}
+            onChange={(e) =>
+              updateAndPersistGraphFilters({
+                authorFilter: e.target.value as AuthorFilter,
+              })
+            }
+            title="Show cards created by everyone, only Human, or only AI"
+          >
+            <option value="all">Author: All</option>
+            <option value="human">Author: Human</option>
+            <option value="ai">Author: AI</option>
+          </select>
+
+          <select
+            className="graph-select"
             aria-label="Edge style"
             value={appearance.edge.style}
             onChange={(e) =>
@@ -2802,6 +2830,23 @@ function GraphCanvasInner({ paneRole = "primary" }: GraphWorkspaceProps) {
                 }
               />
               <span>Show closed / completed</span>
+            </label>
+            <label className="graph-filter-chip">
+              <span>Author:</span>
+              <select
+                className="graph-select"
+                aria-label="Filter drawer author filter"
+                value={authorFilter}
+                onChange={(e) =>
+                  updateAndPersistGraphFilters({
+                    authorFilter: e.target.value as AuthorFilter,
+                  })
+                }
+              >
+                <option value="all">All</option>
+                <option value="human">Human only</option>
+                <option value="ai">AI only</option>
+              </select>
             </label>
 
             <label className="graph-filter-chip" title="Zoom scale where cards show detailed descriptions and metadata">

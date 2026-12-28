@@ -494,6 +494,8 @@ pub struct GraphNode {
     pub document_markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_rollup: Option<ChildRollup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

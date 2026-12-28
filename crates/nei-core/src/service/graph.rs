@@ -124,6 +124,7 @@ pub fn query_graph(
     let node_ids: HashSet<String> = selected_entities.iter().map(|e| e.id.clone()).collect();
     let docs_map = batch_fetch_documents(&conn, &node_ids)?;
     let children_map = batch_fetch_contains_children(&conn, &node_ids)?;
+    let creators_map = batch_fetch_creators(&conn, &node_ids)?;
     let mut nodes = Vec::with_capacity(selected_entities.len());
 
     for ent in selected_entities {
@@ -162,12 +163,20 @@ pub fn query_graph(
             _ => None,
         };
 
+        let created_by_type = ent
+            .properties_json
+            .get("created_by_type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| creators_map.get(&ent.id).cloned());
+
         nodes.push(GraphNode {
             entity: ent,
             open_task_count,
             availability,
             document_markdown,
             child_rollup,
+            created_by_type,
         });
     }
 
@@ -221,6 +230,40 @@ struct BatchedChild {
     entity_type: String,
     status: String,
     props: Value,
+}
+
+fn batch_fetch_creators(
+    conn: &Connection,
+    node_ids: &HashSet<String>,
+) -> DomainResult<std::collections::HashMap<String, String>> {
+    let mut map = std::collections::HashMap::new();
+    if node_ids.is_empty() {
+        return Ok(map);
+    }
+    let placeholders = vec!["?"; node_ids.len()].join(", ");
+    let sql = format!(
+        "SELECT cl.entity_or_relation_id, cs.actor_type
+         FROM change_log cl
+         INNER JOIN change_sets cs ON cs.id = cl.change_set_id
+         WHERE cl.entity_or_relation_id IN ({placeholders})
+           AND cl.operation IN ('entity.create', 'proposal.create_entity')
+         ORDER BY cl.rowid ASC"
+    );
+    let bind_values: Vec<rusqlite::types::Value> =
+        node_ids.iter().map(|id| id.clone().into()).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(bind_values), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for r in rows {
+        let (eid, actor_type) = r?;
+        let normalized = match actor_type.as_str() {
+            "agent" | "agent_proposal" | "cli" | "mcp" => "agent",
+            _ => "user",
+        };
+        map.entry(eid).or_insert_with(|| normalized.to_string());
+    }
+    Ok(map)
 }
 
 fn batch_fetch_documents(

@@ -14,6 +14,7 @@ use crate::service::entity::{create_entity, fetch_entity_conn};
 use crate::service::relation::create_relation;
 
 pub const DEFAULT_GLOBAL_WORKSPACE_ID: &str = "default-global";
+pub const AI_WORKSPACE_ID: &str = "ai-workspace";
 
 fn validate_workspace_mode(mode: &str) -> DomainResult<()> {
     if matches!(mode, "global" | "focus" | "manual" | "dynamic") {
@@ -87,21 +88,56 @@ pub fn ensure_default_workspace(vault: &Vault) -> DomainResult<Workspace> {
     Ok(ws)
 }
 
+pub fn ensure_ai_workspace(vault: &Vault) -> DomainResult<Workspace> {
+    let mut conn = vault.connect()?;
+    let existing = conn
+        .query_row(
+            "SELECT id, name, mode, root_entity_id, query_json, viewport_json
+             FROM workspaces WHERE id = ?1",
+            [AI_WORKSPACE_ID],
+            row_to_workspace,
+        )
+        .optional()?;
+
+    if let Some(ws) = existing {
+        return Ok(ws);
+    }
+
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT OR IGNORE INTO workspaces (id, name, mode, root_entity_id, query_json, viewport_json)
+         VALUES (?1, 'AI Workspace', 'manual', NULL, '{\"freeform\":true,\"ai_only\":true}', '{\"x\":0,\"y\":0,\"zoom\":1}')",
+        [AI_WORKSPACE_ID],
+    )?;
+    tx.commit()?;
+
+    let ws = conn.query_row(
+        "SELECT id, name, mode, root_entity_id, query_json, viewport_json
+         FROM workspaces WHERE id = ?1",
+        [AI_WORKSPACE_ID],
+        row_to_workspace,
+    )?;
+    Ok(ws)
+}
+
 pub fn list_workspaces(vault: &Vault) -> DomainResult<Vec<Workspace>> {
     ensure_default_workspace(vault)?;
+    ensure_ai_workspace(vault)?;
     let conn = vault.connect()?;
     let mut stmt = conn.prepare(
         "SELECT id, name, mode, root_entity_id, query_json, viewport_json
          FROM workspaces
-         ORDER BY CASE WHEN id = ?1 THEN 0 ELSE 1 END, name ASC, id ASC",
+         ORDER BY CASE WHEN id = ?1 THEN 0 WHEN id = ?2 THEN 1 ELSE 2 END, name ASC, id ASC",
     )?;
-    let rows = stmt.query_map([DEFAULT_GLOBAL_WORKSPACE_ID], row_to_workspace)?;
+    let rows = stmt.query_map([DEFAULT_GLOBAL_WORKSPACE_ID, AI_WORKSPACE_ID], row_to_workspace)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 pub fn get_workspace(vault: &Vault, id: &str) -> DomainResult<WorkspaceWithPositions> {
     if id == DEFAULT_GLOBAL_WORKSPACE_ID {
         ensure_default_workspace(vault)?;
+    } else if id == AI_WORKSPACE_ID {
+        ensure_ai_workspace(vault)?;
     }
     let conn = vault.connect()?;
     fetch_workspace_conn(&conn, id)
@@ -275,6 +311,11 @@ pub fn delete_workspace(vault: &Vault, id: &str, actor: &Actor) -> DomainResult<
     if id == DEFAULT_GLOBAL_WORKSPACE_ID {
         return Err(DomainError::Validation(
             "cannot delete the default global board".to_string(),
+        ));
+    }
+    if id == AI_WORKSPACE_ID {
+        return Err(DomainError::Validation(
+            "cannot delete the dedicated AI Workspace board".to_string(),
         ));
     }
 
